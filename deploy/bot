@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Management helper for the Mindcraft bot in this directory.
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+usage() {
+  cat <<'USAGE'
+Usage: bot <command>
+
+  build        Build the images (needed once, and after updating Mindcraft)
+  login        Store the Claude token the bot uses for its LLM requests
+  up | start   Start the bot and its proxy
+  down | stop  Stop both
+  restart      Restart the bot, e.g. after editing profile.json
+  status       Container state
+  logs         Follow the bot log (Ctrl+C to leave)
+  account      Open the proxy console to add or select the Minecraft account
+USAGE
+}
+
+cmd="${1:-}"
+
+case "$cmd" in
+  build)
+    docker build -t mindcraft-base:local ..
+    docker compose build
+    ;;
+  login)
+    echo "Run 'claude setup-token' in another terminal, then paste the token here."
+    read -rsp "Token: " token; echo
+    [[ -n "$token" ]] || { echo "No token given." >&2; exit 1; }
+    # keep the other entries of .env, such as the bot's server password
+    (umask 077; touch .env
+     { grep -v '^CLAUDE_CODE_OAUTH_TOKEN=' .env || true
+       printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$token"; } > .env.new
+     mv .env.new .env)
+    echo "Saved to .env"
+    ;;
+  up|start)
+    docker compose up -d
+    ;;
+  down|stop)
+    docker compose down
+    ;;
+  restart)
+    docker compose up -d --force-recreate mindcraft
+    ;;
+  status)
+    docker compose ps
+    ;;
+  logs)
+    docker compose logs -f --tail=100 mindcraft
+    ;;
+  account)
+    echo "Commands: account add microsoft | account list | account select <id>"
+    echo "Leave with Ctrl+P then Ctrl+Q (Ctrl+C would stop the proxy)."
+    docker attach "$(docker compose ps -q viaproxy)"
+    ;;
+  *)
+    usage
+    [[ -z "$cmd" || "$cmd" == "help" || "$cmd" == "-h" || "$cmd" == "--help" ]] || exit 1
+    ;;
+esac

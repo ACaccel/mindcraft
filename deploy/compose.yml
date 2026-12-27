@@ -1,0 +1,48 @@
+name: mindcraft
+
+services:
+  mindcraft:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mindcraft-acserver:local
+    restart: unless-stopped
+    depends_on:
+      - viaproxy
+    # The bot gives up when its first connection is refused, so wait until
+    # the proxy accepts connections before starting it.
+    command:
+      - sh
+      - -c
+      - |
+        until node -e "require('net').connect(25568,'viaproxy').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; do sleep 2; done
+        exec npm start
+    environment:
+      TZ: "Asia/Taipei"
+      # Long-lived token from `claude setup-token`; bills the Claude plan.
+      CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN:?run ./bot login first}"
+      # Sent to the server right after joining, e.g. "/login <password>" for
+      # the server's auth mod. Empty when the server needs none.
+      MC_JOIN_COMMAND: "${MC_JOIN_COMMAND:-}"
+      # The control server binds "localhost"; keep that on IPv4 so the
+      # bot process, which connects to 127.0.0.1, can reach it.
+      NODE_OPTIONS: "--dns-result-order=ipv4first"
+      SETTINGS_JSON: '{"auto_open_ui": false}'
+    volumes:
+      - ./profile.json:/app/profiles/acserver.json:ro
+      - ./settings.js:/app/settings.js:ro
+      # Bot memory and history; the folder also holds upstream templates.
+      - ../bots:/app/bots
+
+  # The bot library speaks Minecraft up to 1.21.11; ViaProxy translates to
+  # the server's newer version.
+  viaproxy:
+    image: ghcr.io/viaversion/viaproxy:latest
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - ./viaproxy:/app/run
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stdin_open: true
+    tty: true
