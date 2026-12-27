@@ -100,7 +100,13 @@ export class Agent {
         this.bot.on('login', () => {
             console.log(this.name, 'logged in!');
             serverProxy.login();
-            
+
+            // for servers with an auth plugin, e.g. "/login <password>". Sent here and not on spawn: such a
+            // plugin can hold back what the spawn waits for until the bot has logged in. From the
+            // environment, because it holds a password.
+            if (process.env.MC_JOIN_COMMAND)
+                setTimeout(() => this.bot.chat(process.env.MC_JOIN_COMMAND), 1000);
+
             // Set skin for profile, requires Fabric Tailor. (https://modrinth.com/mod/fabrictailor)
             if (this.prompter.profile.skin)
                 this.bot.chat(`/skin set URL ${this.prompter.profile.skin.model} ${this.prompter.profile.skin.path}`);
