@@ -54,6 +54,10 @@ export const WOOL_COLORS = [
 
 
 export function initBot(username) {
+    // settings arrive from the mindserver after this module is loaded, so the version read at the top
+    // of the file misses a pinned one. A pinned version matters behind a version-translating proxy,
+    // whose ping reports the real server's version instead of the one the bot has to speak.
+    if (settings.minecraft_version) mc_version = settings.minecraft_version;
     const options = {
         username: username,
         host: settings.host,
