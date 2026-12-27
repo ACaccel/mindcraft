@@ -57,6 +57,7 @@ const settings = {
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
     "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.
+    "throttle_position_packets": true, // space movement packets at least 50 ms apart, for Paper servers that kick for sending them faster. Turn off when a server kicks with "Invalid move player packet received", as seen on a vanilla 26.4 server behind ViaProxy
     "block_place_delay": 0, // delay between placing blocks (ms) if using newAction. helps avoid bot being kicked by anti-cheat mechanisms on servers.
   
     "log_all_prompts": false, // log ALL prompts to file
