@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync} from 'fs';
+import { mkdirSync, writeFileSync, appendFileSync } from 'fs';
 import { Examples } from '../utils/examples.js';
 import { getCommandDocs, parseCommandBlock, parseLegacyCommand, containsLegacyCommand } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
@@ -235,6 +235,39 @@ export class Prompter {
      * Asks the model for the agent's next turn. One at a time: the agent takes its turns in order (Agent.takeTurn),
      * so a response is never thrown away for a message that came in while it was written.
      */
+    /** What a conversation request is for, as the usage log names it. */
+    _convoKind(model, messages, options) {
+        if (options.talk) return 'talk';
+        const last = messages[messages.length - 1];
+        if (last?.role === 'system' && typeof last.content === 'string' && last.content.startsWith('(EVENT)')) return 'event';
+        return model === this.goal_model && this.agent.self_prompter?.isActive?.() ? 'goal' : 'chat';
+    }
+
+    /**
+     * Makes a request and notes what it cost in bots/<name>/usage.jsonl, for models that report their token use.
+     * What is spent where can only be cut when it is known: `deploy/bot usage` sums the file.
+     */
+    async _ask(model, kind, request) {
+        model.last_usage = null;
+        const began = Date.now();
+        const response = await request();
+        const usage = model.last_usage;
+        if (usage) {
+            try {
+                const cached = usage.cache_read_input_tokens ?? 0;
+                const written = usage.cache_creation_input_tokens ?? 0;
+                appendFileSync(`./bots/${this.agent.name}/usage.jsonl`, JSON.stringify({
+                    time: new Date(began).toISOString(), kind, model: model.model_name ?? '',
+                    input: cached + written + (usage.input_tokens ?? 0), cached, cache_written: written,
+                    output: usage.output_tokens ?? 0, ms: Date.now() - began,
+                }) + '\n');
+            } catch (error) {
+                console.warn('Could not write the usage log:', error.message);
+            }
+        }
+        return response;
+    }
+
     /**
      * @param {{talk?: boolean}} options - talk: an answer to a player given in the middle of work, which is for
      *     the model that chats also while a goal is on.
@@ -253,7 +286,7 @@ export class Prompter {
             let generation;
 
             try {
-                generation = await model.sendRequest(messages, prompt);
+                generation = await this._ask(model, this._convoKind(model, messages, options), () => model.sendRequest(messages, prompt));
                 if (typeof generation !== 'string') {
                     console.error('Error: Generated response is not a string', generation);
                     throw new Error('Generated response is not a string');
@@ -288,7 +321,7 @@ export class Prompter {
             await this.checkCooldown();
             prompt = this.profile.coding;
             prompt = await this.replaceStrings(prompt, messages, this.coding_examples);
-            resp = await this.code_model.sendRequest(messages, this.promptFor(this.code_model, prompt));
+            resp = await this._ask(this.code_model, 'code', () => this.code_model.sendRequest(messages, this.promptFor(this.code_model, prompt)));
         } finally {
             // a request that throws left this set, and no code was written again until a restart
             this.awaiting_coding = false;
@@ -301,7 +334,7 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.saving_memory;
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
-        let resp = await this.memory_model.sendRequest([], this.promptFor(this.memory_model, prompt));
+        let resp = await this._ask(this.memory_model, 'memory', () => this.memory_model.sendRequest([], this.promptFor(this.memory_model, prompt)));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
         if (resp?.includes('</think>')) {
             const [_, afterThink] = resp.split('</think>')
@@ -314,7 +347,7 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return await this.vision_model.sendVisionRequest(messages, this.promptFor(this.vision_model, prompt), imageBuffer);
+        return await this._ask(this.vision_model, 'vision', () => this.vision_model.sendVisionRequest(messages, this.promptFor(this.vision_model, prompt), imageBuffer));
     }
 
     async _saveLog(prompt, messages, generation, tag) {

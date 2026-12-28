@@ -94,6 +94,8 @@ proxy does not weaken them.
   if needed. A top half needs a block above or beside the spot.
 - Code docs: `relevant_docs_count` is `-1`, so generated code is written with
   the docs of every skill; they sit in the cached part of the prompt.
+- Usage: every model request is noted in `bots/<name>/usage.jsonl` with what it was for and its tokens;
+  `./bot usage [hours]` sums it.
 - Nobody online: when no human player has been on the server for `pause_when_alone_secs` (300 here, `0`
   never), a goal still worked on is paused, and goes on by itself when a player is back, also after a restart.
 - Checked work: with `verify_work` on in `settings.js`, each action result ends with the blocks the bot broke

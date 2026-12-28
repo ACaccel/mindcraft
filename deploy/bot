@@ -17,6 +17,7 @@ Usage: bot <command>
   logs         Follow the bot log (Ctrl+C to leave)
   account      Open the proxy console to add or select the Minecraft account
   test         Run the unit tests on the working copy, in the built image
+  usage [h]    What the model requests of the last h hours (default 24) cost, by purpose
 USAGE
 }
 
@@ -67,6 +68,13 @@ case "$cmd" in
       -v "$PWD/../profiles:/app/profiles:ro" -v "$PWD/../settings.js:/app/settings.js:ro" \
       -v "$PWD/../package.json:/app/package.json:ro" \
       mindcraft-base:local npm test
+    ;;
+  usage)
+    # the log is written by the bot for every model request that reports its token use
+    log="$(ls "$PWD"/../bots/*/usage.jsonl 2>/dev/null | head -n 1)"
+    [[ -n "$log" ]] || { echo "No usage log yet under bots/" >&2; exit 1; }
+    docker run --rm -v "$log:/usage.jsonl:ro" -v "$PWD/usage.mjs:/usage.mjs:ro" \
+      mindcraft-base:local node /usage.mjs /usage.jsonl "${2:-24}"
     ;;
   *)
     usage
