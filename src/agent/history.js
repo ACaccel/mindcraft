@@ -195,6 +195,7 @@ export class History {
                 unarchived: this.unarchived,
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
+                self_prompt_budgeted: !this.agent.self_prompter.isStopped() && !!this.agent.self_prompter.budget,
                 // the timers that are running, with the time each was set at, so that a restart can start them again
                 timers: (this.agent.timers ?? []).map(({ seconds, message, at }) => ({ seconds, message, at }))
             };

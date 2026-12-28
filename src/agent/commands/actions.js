@@ -375,7 +375,7 @@ export const actionsList = [
             'prompt': { type: 'string', description: 'The goal prompt.' },
         },
         perform: async function (agent, prompt) {
-            agent.self_prompter.start(prompt);
+            agent.self_prompter.start(prompt, agent.proactive?.activityBudget() ?? null);
         }
     },
     {

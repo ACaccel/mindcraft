@@ -1,3 +1,4 @@
+import process from 'process';
 import { History } from './history.js';
 import { Coder } from './coder.js';
 import { VisionInterpreter } from './vision/vision_interpreter.js';
@@ -9,6 +10,7 @@ import { installReflexes } from './reflexes.js';
 import { containsLegacyCommand, parseLegacyCommand, parseCommandBlock, formatCommand, commandExists, executeCommand, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
+import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
@@ -33,6 +35,8 @@ export class Agent {
         this.bot_interrupted_by = {};
         this.prompts_started = 0;
         this.prompts_finished = 0;
+        // how often a player has spoken to the agent or run a command on it
+        this.player_inputs = 0;
         // what players said within settings.listen_cooldown of each other, waiting to be answered together
         this.player_messages = [];
         this.player_message_timer = null;
@@ -55,6 +59,13 @@ export class Agent {
             return;
         }
         
+        try {
+            this.proactive_settings = resolveProactiveSettings(settings.proactive);
+        } catch (error) {
+            console.error(`Invalid "proactive" setting: ${error.message}`);
+            process.exit(1);
+        }
+
         this.history = new History(this);
         this.coder = new Coder(this);
         this.self_prompter = new SelfPrompter(this);
@@ -133,6 +144,7 @@ export class Agent {
               
                 this._setupEventHandlers(save_data, init_message, note);
                 this.startEvents();
+                this.proactive = new Proactive(this);
               
                 await new Promise((resolve) => setTimeout(resolve, 10000));
 
@@ -213,7 +225,7 @@ export class Agent {
             if (init_message) {
                 this.history.add('system', init_message);
             }
-            await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state);
+            await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state, save_data.self_prompt_budgeted);
         }
         if (save_data?.timers?.length) this.restoreTimers(save_data.timers);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -265,6 +277,7 @@ export class Agent {
         const from_other_bot = serverProxy.isOtherAgent(source);
 
         if (!self_prompt && !from_other_bot) { // from a player, who can type commands the old way, like !stop
+            this.player_inputs++;
             const user_command_name = containsLegacyCommand(message);
             if (user_command_name) {
                 if (!commandExists(user_command_name)) {
@@ -372,6 +385,7 @@ export class Agent {
      * @returns {Promise<string | undefined>} what the command reported.
      */
     async runUserCommand(source, command, message = null) {
+        this.player_inputs++;
         if (command.error) {
             this.routeResponse(source, command.error);
             return command.error;
@@ -549,6 +563,7 @@ export class Agent {
     async update(delta) {
         await this.bot.modes.update();
         this.self_prompter.update(delta);
+        this.proactive?.update(delta);
     }
 
     /**

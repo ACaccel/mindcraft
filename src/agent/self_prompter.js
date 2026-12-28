@@ -9,18 +9,45 @@ export class SelfPrompter {
         this.prompt = '';
         this.idle_time = 0;
         this.cooldown = 2000;
+        this.budget = null; // {max_minutes, max_prompts} of a goal the agent set itself unasked
     }
 
-    start(prompt) {
+    /**
+     * @param {string} prompt - the goal. Empty takes up the last one.
+     * @param {{max_minutes: number, max_prompts: number} | null} budget - ends the goal when either runs out.
+     */
+    start(prompt, budget = null) {
         console.log('Self-prompting started.');
         if (!prompt) {
             if (!this.prompt)
                 return 'No prompt specified. Ignoring request.';
             prompt = this.prompt;
         }
+        // a budgeted goal that rewords itself keeps its budget, or it could go on for ever. Once a player has said
+        // something the new goal may be theirs, and has none
+        const carried = !budget && this.state === ACTIVE && this.budget && this.budget_inputs === this.agent.player_inputs;
+        if (!carried) {
+            this.budget = budget;
+            this.budget_started = Date.now();
+            this.budget_prompts = 0;
+            this.budget_inputs = this.agent.player_inputs;
+        }
         this.state = ACTIVE;
         this.prompt = prompt;
         this.startLoop();
+    }
+
+    budgetSpent() {
+        if (!this.budget) return false;
+        return this.budget_prompts >= this.budget.max_prompts
+            || Date.now() - this.budget_started >= this.budget.max_minutes * 60000;
+    }
+
+    async endOnBudget() {
+        console.log('The time for this goal is up, stopping self-prompting.');
+        this.state = STOPPED;
+        await this.agent.history.add('system', `The time you gave yourself for the goal '${this.prompt}' is up, and the goal has ended.`);
+        await this.agent.history.save();
     }
 
     isActive() {
@@ -31,7 +58,12 @@ export class SelfPrompter {
         return this.state === STOPPED;
     }
 
-    async handleLoad(prompt, state) {
+    async handleLoad(prompt, state, budgeted = false) {
+        // a budgeted goal was the agent's own idea, and what was left of its budget is not saved
+        if (budgeted) {
+            state = STOPPED;
+            prompt = '';
+        }
         // anything but active is stopped: a memory saved by an older version may hold a paused state, which is gone
         if (state !== ACTIVE)
             state = STOPPED;
@@ -54,9 +86,23 @@ export class SelfPrompter {
         let no_command_count = 0;
         const MAX_NO_COMMAND = 3;
         while (!this.interrupt) {
+            if (this.state === ACTIVE && this.budgetSpent()) {
+                await this.endOnBudget();
+                break;
+            }
             const msg = `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST end with a command block. Respond:`;
             
-            let used_command = await this.agent.handleMessage('system', msg, -1);
+            const prompts_before = this.agent.prompts_started;
+            const max_responses = this.budget ? this.budget.max_prompts - this.budget_prompts : -1;
+            let used_command = await this.agent.handleMessage('system', msg, max_responses);
+            if (this.budget) {
+                // one message can take many prompts, one for each command it leads to
+                this.budget_prompts += this.agent.prompts_started - prompts_before;
+                if (this.state === ACTIVE && this.budgetSpent()) {
+                    await this.endOnBudget();
+                    break;
+                }
+            }
             if (!used_command) {
                 no_command_count++;
                 if (no_command_count >= MAX_NO_COMMAND) {
@@ -117,7 +163,7 @@ export class SelfPrompter {
     }
 
     shouldInterrupt(is_self_prompt) { // to be called from handleMessage
-        return is_self_prompt && this.state === ACTIVE && this.interrupt;
+        return is_self_prompt && this.state === ACTIVE && (this.interrupt || this.budgetSpent());
     }
 
     handleUserPromptedCmd(is_self_prompt, is_action) {
