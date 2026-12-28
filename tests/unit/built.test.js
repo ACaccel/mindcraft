@@ -110,6 +110,16 @@ test('allowBuildBreaking needs a player who is online, and its leave ends with t
         assert.equal(bot.built_areas.permitted(), true);
         await command('!digDown')(agent, 1);
         assert.equal(bot.built_areas.permitted(), false);
+
+        // with the ledger at hand, a walk that broke nothing does not use the leave up, the dig after it does
+        const { Ledger } = await import('../../src/agent/ledger.js');
+        agent.ledger = new Ledger();
+        await command('!allowBuildBreaking')(agent, 'Steve');
+        await command('!goToSurface')(agent);
+        assert.equal(bot.built_areas.permitted(), true);
+        agent.actions.runAction = () => { agent.ledger.note('broke', 'stone', { x: 1, y: 63, z: 1 }); return Promise.resolve({ success: true, message: 'done' }); };
+        await command('!digDown')(agent, 1);
+        assert.equal(bot.built_areas.permitted(), false);
     } finally {
         console.log = quiet;
     }

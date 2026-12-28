@@ -17,13 +17,16 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         const actionFnWithAgent = async () => {
             return await actionFn(agent, ...args);
         };
+        const broke_before = agent.ledger?.mark();
         const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
         noteAttempt(agent, actionLabel, args, code_return);
         // for a response with several commands, which goes on to the next only after one that worked. A skill
         // says it could not do its work by returning false, without throwing
         agent.last_action_ok = !!code_return.success && code_return.result !== false && !code_return.interrupted && !code_return.timedout;
-        // leave to break builds is for one action: it is gone when that has run, however it ended
-        builtAreas(agent.bot).endPermit();
+        // leave to break builds is for one action that breaks: it is gone when that has run, however it ended.
+        // An action that broke nothing has not used it: the walk up to the block is not what the player allowed
+        if (broke_before === undefined || /\bbroke\b/.test(agent.ledger.since(broke_before)))
+            builtAreas(agent.bot).endPermit();
         if (code_return.interrupted && !code_return.timedout)
             return;
         return code_return.message;
@@ -585,7 +588,7 @@ export const actionsList = [
     },
     {
         name: '!allowBuildBreaking',
-        description: 'Lets your next action command break blocks of something players built and dig in the ground under it, which moving, digging down and collecting otherwise never do. Only after a player has plainly said in chat that this build may be dug into or taken apart: never on your own judgement. It ends when that action ends, or after 10 minutes.',
+        description: 'Lets your next action command that breaks anything break blocks of something players built and dig in the ground under it, which moving, digging down and collecting otherwise never do. Only after a player has plainly said in chat that this build may be dug into or taken apart: never on your own judgement. It ends when that action ends, or after 10 minutes.',
         params: {'player_name': { type: 'string', description: 'The player who said so.' }},
         perform: async function (agent, player_name) {
             const online = !!agent.bot.players?.[player_name];
