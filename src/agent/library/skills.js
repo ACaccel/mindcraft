@@ -316,7 +316,7 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     /**
      * Fill a box with one block type. With cheats this is a single /fill, otherwise every block is placed by hand from the bottom layer up. Use "air" to clear a box.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @param {string} blockType, the type of block to fill with. In cheat mode it can include a block state, like "oak_stairs[facing=north]".
+     * @param {string} blockType, the type of block to fill with. It can say which way the blocks face and which half they are, like "oak_stairs[facing=north,half=bottom]"; in cheat mode it can include any block state.
      * @param {number} x1, the x coordinate of one corner of the box.
      * @param {number} y1, the y coordinate of one corner of the box.
      * @param {number} z1, the z coordinate of one corner of the box.
@@ -358,6 +358,7 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     let placed = 0;
     let already = 0;
     let failed = [];
+    const fill_state = wantedState(blockType);
     // a fill adds blocks. What stands in the box is not broken to make room: a box drawn a little too wide
     // would take out the stairs or the wall next to the hole it was meant to close
     let kept = [];
@@ -366,11 +367,12 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
             for (let z = min_z; z <= max_z; z++) {
                 if (bot.interrupt_code) return false;
                 const existing = bot.blockAt(Vec3(x, y, z));
-                if (existing && existing.name === block_name) {
+                const same_kind = existing && existing.name === block_name;
+                if (same_kind && stateAsWanted(existing, fill_state.facing, fill_state.half)) {
                     already++;
                     continue;
                 }
-                if (existing && block_name !== 'air' && !REPLACEABLE_BLOCKS.includes(existing.name)) {
+                if (existing && !same_kind && block_name !== 'air' && !REPLACEABLE_BLOCKS.includes(existing.name)) {
                     kept.push(`${existing.name} (${x}, ${y}, ${z})`);
                     continue;
                 }
@@ -2790,11 +2792,95 @@ export async function breakBlockAt(bot, x, y, z) {
 }
 
 
+const COMPASS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+const OPPOSITE = { north: 'south', south: 'north', east: 'west', west: 'east' };
+
+/** What a block type with a state, like "oak_stairs[facing=north,half=bottom]", asks for that placing by hand can give. */
+function wantedState(blockType) {
+    const wanted = {};
+    if (blockType.includes('[')) {
+        for (const part of blockType.slice(blockType.indexOf('[') + 1).replace(']', '').split(',')) {
+            const [key, value] = part.split('=').map(text => text.trim());
+            if (key && value) wanted[key] = value;
+        }
+    }
+    const half = ['top', 'bottom'].includes(wanted.half) ? wanted.half : ['top', 'bottom'].includes(wanted.type) ? wanted.type : null;
+    return { facing: COMPASS[wanted.facing] ? wanted.facing : null, half };
+}
+
+function stateAsWanted(block, facing, half) {
+    const state = block?.getProperties?.() ?? {};
+    return (!facing || state.facing === facing) && (!half || (state.half ?? state.type) === half);
+}
+
+/**
+ * Places a block by hand so that it faces a given way, is a given half, or both. The game decides both from where
+ * the player looks and which face is clicked, differently from one kind of block to another (stairs face the way
+ * the player looks, a furnace faces the player), so this looks one way, places, reads the block back, and takes
+ * it out again to try the next way when it came out wrong.
+ * @returns {Promise<boolean>} true when the block stands as asked.
+ */
+async function placeFacing(bot, item_name, blockType, against, face, target, facing, half) {
+    const ways = facing ? [facing, OPPOSITE[facing], ...Object.keys(COMPASS).filter(way => way !== facing && way !== OPPOSITE[facing])] : [null];
+    const options = { swingArm: 'right' };
+    if (half) options.half = half;
+    const stateOf = () => {
+        const block = bot.blockAt(target);
+        return block?.name === blockType ? (block.getProperties?.() ?? {}) : null;
+    };
+    const right = (state) => state && (!facing || state.facing === facing) && (!half || (state.half ?? state.type) === half);
+    let state = null;
+    for (const way of ways) {
+        if (bot.interrupt_code) return false;
+        let item = bot.inventory.findInventoryItem(item_name);
+        if (!item) {
+            // the one taken out again a moment ago may still lie on the ground
+            await pickupNearbyItems(bot);
+            item = bot.inventory.findInventoryItem(item_name);
+            if (!item) break;
+        }
+        await bot.equip(item, 'hand');
+        if (way) {
+            const eye = bot.entity.position.offset(0, bot.entity.eyeHeight ?? 1.62, 0);
+            await bot.lookAt(eye.offset(COMPASS[way][0] * 4, -1, COMPASS[way][1] * 4), true);
+            // the server takes the facing from the last look it was told of, which goes out with the next tick
+            await bot.waitForTicks(2);
+            await bot._placeBlockWithOptions(against, face, { ...options, forceLook: 'ignore' });
+        }
+        else {
+            await bot._placeBlockWithOptions(against, face, options);
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
+        state = stateOf();
+        if (right(state)) {
+            log(bot, `Placed ${blockType} at ${target}${facing ? `, facing ${facing}` : ''}${half ? `, ${half} half` : ''}.`);
+            return true;
+        }
+        // looking another way turns the block but does not change its half, which comes from the face clicked
+        const facing_right = !facing || state?.facing === facing;
+        if (!state || facing_right || way === ways[ways.length - 1] || bot.interrupt_code) break;
+        await bot.tool.equipForBlock(bot.blockAt(target));
+        await bot.dig(bot.blockAt(target), true);
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    if (!state) {
+        log(bot, `Failed to place ${blockType} at ${target}.${bot.inventory.findInventoryItem(item_name) ? '' : ` You have no ${item_name} left.`}`);
+        return false;
+    }
+    const is = [state.facing && `facing ${state.facing}`, (state.half ?? state.type) && `${state.half ?? state.type} half`].filter(Boolean).join(', ');
+    const half_wrong = half && (state.half ?? state.type) !== half;
+    const why = half_wrong
+        ? `The ${half} half needs a block ${half === 'top' ? 'above' : 'below'} or beside that spot to place against.`
+        : 'Try standing on another side of it.';
+    log(bot, `Placed ${blockType} at ${target}, but it is ${is || 'not as asked'}, not ${[facing && `facing ${facing}`, half && `the ${half} half`].filter(Boolean).join(', ')}. ${why}`);
+    return false;
+}
+
 export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false) {
     /**
      * Place the given block type at the given position. It will build off from any adjacent blocks. Will fail if there is a block in the way or nothing to build off of. In creative mode the item is supplied automatically, it does not need to be in your inventory.
      * @param {MinecraftBot} bot, reference to the minecraft bot.
-     * @param {string} blockType, the type of block to place, which can be a block or item name. In cheat mode it can include a block state to control orientation, like "oak_stairs[facing=north,half=top]". Doors and beds are placed as both halves.
+     * @param {string} blockType, the type of block to place, which can be a block or item name. It can say which way the block faces and which half it is, like "oak_stairs[facing=north,half=bottom]" (stairs go up toward their facing): the block is placed that way and checked, and false is returned if it could not be. In cheat mode it can include any block state, like "oak_stairs[facing=north,half=top]". Doors and beds are placed as both halves.
      * @param {number} x, the x coordinate of the block to place.
      * @param {number} y, the y coordinate of the block to place.
      * @param {number} z, the z coordinate of the block to place.
@@ -2864,10 +2950,11 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         return true;
     }
 
-    // block states can only be set with cheats, placing by hand uses the plain block
-    if (blockType.includes('[')) {
-        blockType = blockType.substring(0, blockType.indexOf('['));
-    }
+    // by hand a block gets its state from how it is placed. Which way it faces and which half it is are placed
+    // for and checked afterwards; the rest of a state is left to the game
+    const { facing: wanted_facing, half: wanted_half } = wantedState(blockType);
+    if (blockType.includes('[')) blockType = blockType.substring(0, blockType.indexOf('['));
+    // the upper half is had from the underside of the block above, the lower half from the top of the one below
     let item_name = blockType;
     if (item_name == "redstone_wire")
         item_name = "redstone";
@@ -2888,7 +2975,9 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     }
 
     const targetBlock = bot.blockAt(target_dest);
-    if (targetBlock.name === blockType || (targetBlock.name === 'grass_block' && blockType === 'dirt')) {
+    // the same block the wrong way round is taken out and placed again
+    const turned_wrong = targetBlock.name === blockType && !stateAsWanted(targetBlock, wanted_facing, wanted_half);
+    if (!turned_wrong && (targetBlock.name === blockType || (targetBlock.name === 'grass_block' && blockType === 'dirt'))) {
         log(bot, `${blockType} already at ${targetBlock.position}.`);
         return false;
     }
@@ -2924,6 +3013,14 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         log(bot, `Unknown placeOn value "${placeOn}". Defaulting to bottom.`);
     }
     dirs.push(...Object.values(dir_map).filter(d => !dirs.includes(d)));
+    if (wanted_half) {
+        // the half comes from the face clicked: the underside of the block above gives the top half, the top of
+        // the block below the bottom half, and a side gives either. So the face that can not give it comes last
+        const gives = wanted_half === 'top' ? dir_map['top'] : dir_map['bottom'];
+        const can_not = wanted_half === 'top' ? dir_map['bottom'] : dir_map['top'];
+        const sides = dirs.filter(d => d !== gives && d !== can_not);
+        dirs = placeOn === 'bottom' || dirs[0] === can_not ? [gives, ...sides, can_not] : [...dirs.filter(d => d !== can_not), can_not];
+    }
 
     for (let d of dirs) {
         const block = bot.blockAt(target_dest.plus(d));
@@ -3015,6 +3112,8 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
             await useToolOnBlock(bot, item_name, buildOffBlock);
         }
         else {
+            if (wanted_facing || wanted_half)
+                return await placeFacing(bot, item_name, blockType, buildOffBlock, faceVec, target_dest, wanted_facing, wanted_half);
             await bot.equip(block_item, 'hand');
             await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
             await bot.placeBlock(buildOffBlock, faceVec);

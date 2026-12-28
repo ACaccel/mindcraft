@@ -305,7 +305,7 @@ export const actionsList = [
         name: '!fillBlocks',
         description: 'Fill a box between two corners with one block type, or clear it with "air". Much faster than newAction for simple shapes like floors, walls and pillars.',
         params: {
-            'type': { type: 'string', description: 'The block type to fill with.' },
+            'type': { type: 'string', description: 'The block type to fill with. It can say which way the blocks face and which half they are, like "cobblestone_stairs[facing=south,half=bottom]": stairs go up toward their facing.' },
             'x1': { type: 'int', description: 'x coordinate of the first corner' },
             'y1': { type: 'int', description: 'y coordinate of the first corner' },
             'z1': { type: 'int', description: 'z coordinate of the first corner' },

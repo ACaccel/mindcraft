@@ -213,6 +213,38 @@ export const tests = [
         }
     },
     {
+        name: 'placeBlock by hand places stairs facing the way asked, and turns one that faces wrong',
+        run: async ({ bot, at, fill, teleport, gamemode, give, block }) => {
+            await teleport(6, 0, 6);
+            await gamemode('survival');
+            await give('cobblestone_stairs', 16);
+            await give('iron_pickaxe');
+            const spots = { north: [6, 0, 3], south: [6, 0, 9], east: [9, 0, 6], west: [3, 0, 6] };
+            for (const [facing, [x, y, z]] of Object.entries(spots)) {
+                const p = at(x, y, z);
+                bot.output = '';
+                assert.equal(await skills.placeBlock(bot, `cobblestone_stairs[facing=${facing},half=bottom]`, p.x, p.y, p.z), true, bot.output);
+                assert.equal(block(x, y, z).name, 'cobblestone_stairs');
+                assert.equal(block(x, y, z).getProperties().facing, facing, bot.output);
+                assert.equal(block(x, y, z).getProperties().half, 'bottom');
+            }
+            // the same step asked for the other way round is taken up and placed again
+            const p = at(...spots.north);
+            bot.output = '';
+            assert.equal(await skills.placeBlock(bot, 'cobblestone_stairs[facing=east]', p.x, p.y, p.z), true, bot.output);
+            assert.equal(block(...spots.north).getProperties().facing, 'east', bot.output);
+            // and upside down, which takes a block beside it or above it to place against
+            const q = at(8, 0, 8);
+            assert.equal(await skills.placeBlock(bot, 'cobblestone_stairs[facing=west,half=top]', q.x, q.y, q.z), false);
+            assert.match(bot.output, /needs a block above or beside/);
+            await skills.placeBlock(bot, 'air', q.x, q.y, q.z);
+            await fill(9, 0, 8, 9, 0, 8, 'stone');
+            bot.output = '';
+            assert.equal(await skills.placeBlock(bot, 'cobblestone_stairs[facing=west,half=top]', q.x, q.y, q.z), true, bot.output);
+            assert.deepEqual([block(8, 0, 8).getProperties().facing, block(8, 0, 8).getProperties().half], ['west', 'top'], bot.output);
+        }
+    },
+    {
         name: 'a block the bot placed inside a build can be collected again, in survival',
         run: async ({ bot, at, fill, teleport, gamemode, give, block, count }) => {
             await fill(4, 0, 4, 10, 0, 10, 'oak_planks');

@@ -73,6 +73,10 @@ proxy does not weaken them.
   a mine passage it laid steps in, but a path never breaks them. What the
   bot placed itself since it started (a crafting table, a misplaced step)
   it can still collect inside a build.
+- Placing: a block type can say which way it faces and which half it is,
+  like `cobblestone_stairs[facing=south,half=bottom]`, in `!fillBlocks` and
+  in `skills.placeBlock`. The bot places it, checks the result and turns it
+  if needed. A top half needs a block above or beside the spot.
 - Vision: the bot sees only when it uses `!lookAt`, which takes one picture
   and has the model describe it. Everything else it knows comes from text
   commands such as `!scanBlocks`.
