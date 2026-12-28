@@ -73,7 +73,7 @@ test('a scan says when its box cuts through a row of the same block', () => {
     assert.match(short, /- stone: 5/);
     assert.match(short, /The box cuts through: stone goes on to the east\. These counts are not the whole of it/);
     const whole = scanBlocks(bot, -1, 1, -1, 6, 1, 1);
-    assert.match(whole, /- stone: 6/);
+    assert.match(whole, /- stone: 6, at x 0 to 5 at y=1 z=0/);
     assert.doesNotMatch(whole, /cuts through/);
 });
 

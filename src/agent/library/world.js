@@ -115,7 +115,23 @@ export function scanBlocks(bot, x1, y1, z1, x2, y2, z2) {
     const sorted = (tally) => Object.keys(tally).filter(key => key !== 'air' && key !== 'unloaded').sort((a, b) => tally[b] - tally[a]);
     const names = sorted(counts);
     let res = `Blocks from (${min_x}, ${min_y}, ${min_z}) to (${max_x}, ${max_y}, ${max_z}):`;
-    for (const name of names) res += `\n- ${name}: ${counts[name]}`;
+    // Where there are few of a block, where each one is: read off a map of letters, a row of six was counted as
+    // five, one column out. Runs along x are told as one stretch
+    const where = {};
+    for (let y = min_y; y <= max_y; y++) {
+        for (let z = min_z; z <= max_z; z++) {
+            let run = null;
+            for (let x = min_x; x <= max_x + 1; x++) {
+                const name = x <= max_x ? layers[y - min_y][z - min_z][x - min_x].name : null;
+                if (run && run.name !== name) {
+                    (where[run.name] ??= []).push(run.from === x - 1 ? `(${run.from}, ${y}, ${z})` : `x ${run.from} to ${x - 1} at y=${y} z=${z}`);
+                    run = null;
+                }
+                if (!run && name && name !== 'air' && name !== 'unloaded' && counts[name] <= 16) run = { name, from: x };
+            }
+        }
+    }
+    for (const name of names) res += `\n- ${name}: ${counts[name]}${where[name]?.length <= 8 ? `, at ${where[name].join('; ')}` : ''}`;
     if (counts['air']) res += `\n- air: ${counts['air']}`;
     if (counts['unloaded']) res += `\n- unloaded (too far away to read): ${counts['unloaded']}`;
     // A box drawn a block too small cuts a row or a wall in two, and the count then reads as the whole of it: "5
