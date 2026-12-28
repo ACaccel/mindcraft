@@ -70,8 +70,11 @@ proxy does not weaken them.
   registering a new password account.
 - `./bot account` is only for a bot with a real Minecraft account, on a
   server without EasyAuth.
-- `allow_insecure_coding` stays `false`: with it on, chat messages from
-  players can make the bot write and run code.
+- `allow_insecure_coding` is on: a chat message from a player can make the
+  bot write code and run it (`!newAction`). The code runs in a sandbox
+  inside the bot's container, which also holds the Claude token and the
+  bot's password, so this relies on the whitelist admitting only trusted
+  players. `code_timeout_mins` stops code that runs longer than 10 minutes.
 - The bot's persona is the `conversing` prompt in `profile.json`. Its skin
   and the name prefix shown in game are set on the server (see the server's
   README), not here.

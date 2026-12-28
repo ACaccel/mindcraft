@@ -8,7 +8,7 @@ A Minecraft bot driven by an LLM: mineflayer for the game, one model request per
 - Push only to the `fork` remote (`ACaccel/mindcraft`). Never push to `origin`, which is upstream, and never open
   a pull request against it. `gh pr create` targets the parent of a fork by default: pass `--repo ACaccel/mindcraft`.
 - `deploy/profile.json` and `deploy/settings.js` configure the live bot. Its prompts are Traditional Chinese.
-- `allow_insecure_coding` stays `false`: with it on, chat from players can make the bot write and run code.
+- `allow_insecure_coding` is `false` by default and `true` for the live bot (`deploy/settings.js`): chat from players can make the bot write and run code. Keep generated code inside the sandbox (`src/agent/library/sandbox.js`); do not add endowments that reach the file system, network or environment.
 - A setting that is not in `src/mindcraft/public/settings_spec.json` is deleted before it reaches an agent. Add
   every new setting there as well as to `settings.js` and `deploy/settings.js`.
 - `bots/<name>/` is the live bot's memory. Tests use their own names or a temporary folder; do not write there.
