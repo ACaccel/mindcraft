@@ -53,6 +53,7 @@ export class Agent {
         this.player_messages = [];
         this.exchanges = 0; // answers to players that are under way
         this.work_changes = 0; // how often an answer to a player started, stopped or replaced work
+        this.player_stops = 0; // how often a player typed !stop
         this.player_message_timer = null;
         // timers the agent set for itself with !setTimer: {seconds, message, at, handle}. Saved with the memory
         this.timers = [];
@@ -416,6 +417,12 @@ export class Agent {
             const turn = await this.takeTurn(() => i === 0 && this.answered_message >= message_number, { talk: !!in_hand });
             if (turn === null) break;
             let res = turn.response;
+            // a player who types !stop while the answer is being written, which with a second model for work
+            // takes a while, has stopped what that answer was about to start as well. Words alone start nothing
+            if (turn.stopped && parseCommandBlocks(res).length > 0) {
+                console.log('A player typed !stop while this was being written, it is dropped.');
+                break;
+            }
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
@@ -469,8 +476,9 @@ export class Agent {
      * from the same conversation without knowing of each other, and the older one was thrown away when it was
      * done. In order, each is written with the one before it in the conversation, and all of them are used.
      * @param {() => boolean} answered - asked when the turn comes up: true if it is not needed any more.
-     * @returns {Promise<{response: string, player_inputs: number} | null>} null if it was not needed. player_inputs
-     *   is how often players had spoken when the model was asked, to tell later whether one spoke since.
+     * @returns {Promise<{response: string, player_inputs: number, stopped: boolean} | null>} null if it was not
+     *   needed. player_inputs is how often players had spoken when the model was asked, to tell later whether one
+     *   spoke since. stopped if a player typed !stop while the model was writing.
      */
     takeTurn(answered = () => false, options = {}) {
         const turn = this.turns.then(async () => {
@@ -478,6 +486,7 @@ export class Agent {
             this.flushBotMessages();
             const history = this.history.getHistory();
             const player_inputs = this.player_inputs;
+            const player_stops = this.player_stops;
             this.answered_message = this.messages_added;
             this.prompting++;
             const prompt_number = ++this.prompts_started;
@@ -491,7 +500,7 @@ export class Agent {
                     response = await this.prompter.promptConvo(history, { ...options, work: true });
                 }
                 this.prompts_finished = Math.max(this.prompts_finished, prompt_number);
-                return { response, player_inputs };
+                return { response, player_inputs, stopped: this.player_stops !== player_stops };
             } finally {
                 this.prompting--;
             }
@@ -604,6 +613,8 @@ export class Agent {
         // a chain of commands that is running must not go on over what the player just ordered
         if (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))
             this.work_changes++;
+        if (command.commandName === '!stop')
+            this.player_stops++;
         if (command.commandName === '!newAction') {
             // the model only sees this one of the commands a player gives, since it writes the code from it
             await this.history.add(source, message ?? command.params.prompt);

@@ -74,7 +74,7 @@ function makeAgent() {
         name: 'unit_test_turns', bot, shut_up: false, said: [], script: [], asked: [], asked_options: [],
         bot_messages: [], bot_interrupts: [], prompting: 0, prompts_started: 0, prompts_finished: 0,
         turns: Promise.resolve(), messages_added: 0, answered_message: 0,
-        player_inputs: 0, player_messages: [], player_message_timer: null, timers: [], exchanges: 0, work_changes: 0,
+        player_inputs: 0, player_messages: [], player_message_timer: null, timers: [], exchanges: 0, work_changes: 0, player_stops: 0,
     });
     agent.cleanKill = () => {};
     agent.openChat = (message) => { if (message) agent.said.push(message); };
@@ -298,6 +298,33 @@ agentTest('an answer that would start work is asked of the work model, and talk 
         agent.script.push('Hello steve.');
         await agent.handleMessage('steve', 'hello');
         assert.deepEqual(agent.asked_options.map(options => !!options.work), [false]);
+    } finally {
+        delete agent.prompter.splitsWork;
+    }
+});
+
+agentTest('an answer that was being written when a player typed !stop starts nothing', async () => {
+    setSettings({ ...base_settings, work_model_plans: true });
+    agent.prompter.splitsWork = () => true;
+    try {
+        let release;
+        agent.script.push('Sure. ' + eat('apple'), () => new Promise(resolve => { release = () => resolve('Eating one. ' + eat('apple')); }));
+        const asked = agent.handleMessage('steve', 'eat an apple');
+        await sleep(30);
+        await agent.handleMessage('steve', '!stop');
+        release();
+        await asked;
+        assert.equal(agent.bot.eaten.length, 0, 'the answer written before the stop was carried out');
+        assert.ok(!agent.said.includes('Eating one.'));
+
+        // an answer in words only is still given
+        agent.script.push(() => new Promise(resolve => { release = () => resolve('It is noon.'); }));
+        const question = agent.handleMessage('steve', 'what time is it');
+        await sleep(30);
+        await agent.handleMessage('steve', '!stop');
+        release();
+        await question;
+        assert.ok(agent.said.includes('It is noon.'));
     } finally {
         delete agent.prompter.splitsWork;
     }
