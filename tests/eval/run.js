@@ -10,7 +10,7 @@
 
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync } from 'fs';
 import path from 'path';
 import process from 'process';
 import { connect, buildSite, removeSite, makeContext, sleep, waitFor, Vec3 } from '../agent/site.js';
@@ -125,8 +125,11 @@ async function main() {
                 // brings a conversation that is said to have gone before it
                 const history = scenario.history?.(world);
                 mkdirSync(`./bots/${AGENT}`, { recursive: true });
-                rmSync(`./bots/${AGENT}/memory.json`, { force: true });
-                rmSync(`./bots/${AGENT}/intent.json`, { force: true });
+                // everything the agent keeps is cleared but the usage log: facts and the archive too, which are read
+                // whether or not the memory is, and would carry one scenario's errands into the next
+                for (const entry of readdirSync(`./bots/${AGENT}`)) {
+                    if (entry !== 'usage.jsonl') rmSync(`./bots/${AGENT}/${entry}`, { recursive: true, force: true });
+                }
                 if (history) writeFileSync(`./bots/${AGENT}/memory.json`, JSON.stringify({ memory: '', turns: history, self_prompting_state: 0, self_prompt: '' }));
                 const session = await startAgent({
                     name: AGENT, profile, port: argv.mindserver, host: argv.host, mc_port: argv.port,
