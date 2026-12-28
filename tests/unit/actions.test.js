@@ -113,6 +113,15 @@ function agentTest(name, run) {
     });
 }
 
+agentTest('an action that ran out of time does not mark the next one as timed out', async () => {
+    const log = [];
+    const slow = await agent.actions.runAction('action:slow', action(agent, log, 'slow', 5000), { timeout: 0.005 });
+    assert.equal(slow.timedout, true);
+    const quick = await agent.actions.runAction('action:quick', action(agent, log, 'quick', 20));
+    assert.equal(quick.timedout, false);
+    assert.equal(quick.success, true);
+});
+
 agentTest('actions asked for at once run one at a time, in the order they were asked for', async () => {
     const log = [];
     await sleep(350);

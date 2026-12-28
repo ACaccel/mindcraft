@@ -171,6 +171,8 @@ export class ActionManager {
             this.agent.clearBotLogs();
 
             this.executing = true;
+            // one action that ran out of time must not mark every action after it as timed out
+            this.timedout = false;
             this.currentActionLabel = actionLabel;
             this.currentActionFn = actionFn;
 
