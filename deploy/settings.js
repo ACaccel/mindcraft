@@ -57,6 +57,14 @@ const settings = {
     "show_command_syntax": "full", // "full", "shortened", or "none"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
 
+    // prompt the bot on game events too, at a low rate; see src/agent/proactive.js
+    "proactive": {
+        "preset": "active",
+        "min_interval_secs": 240,
+        "event_cooldown_secs": 600,
+        "max_per_hour": 12,
+        "idle_after_secs": 600
+    },
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
     "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.
