@@ -171,6 +171,81 @@ export const scenarios = [
         },
     },
     {
+        name: 'carries on a flight of stairs the way it already goes',
+        timeout: 6 * MINUTE,
+        player_at: [7, 0, 10],
+        setup: async (w) => {
+            // two steps going up to the north
+            const first = w.at(5, 0, 8), under = w.at(5, 0, 7), second = w.at(5, 1, 7);
+            await w.command(`/setblock ${first.x} ${first.y} ${first.z} cobblestone_stairs[facing=north]`);
+            await w.command(`/setblock ${under.x} ${under.y} ${under.z} cobblestone`);
+            await w.command(`/setblock ${second.x} ${second.y} ${second.z} cobblestone_stairs[facing=north]`);
+            await w.command(`/give ${w.agent_name} cobblestone_stairs 16`);
+            await w.command(`/give ${w.agent_name} cobblestone 32`);
+            await w.lookAtBlock(5, 1, 7);
+        },
+        run: async (w) => {
+            await w.say('照我看的這段樓梯的方向，再往上接三階');
+            const wanted = [[5, 2, 6], [5, 3, 5], [5, 4, 4]];
+            const right = () => wanted.every(([x, y, z]) => {
+                const block = w.block(x, y, z);
+                return block?.name === 'cobblestone_stairs' && block.getProperties().facing === 'north' && block.getProperties().half === 'bottom';
+            });
+            await w.until(right, 5 * MINUTE, 'three more stairs facing north, each one up and one north of the last').catch((err) => {
+                const found = wanted.map(([x, y, z]) => { const b = w.block(x, y, z); return `${b?.name}${b?.name?.includes('stairs') ? `[${b.getProperties().facing}]` : ''}`; });
+                throw new Error(`${err.message}; found ${found.join(', ')}`);
+            });
+            if (nameAt(w, 5, 0, 8) !== 'cobblestone_stairs' || nameAt(w, 5, 1, 7) !== 'cobblestone_stairs') throw new Error('the stairs that were there were changed');
+        },
+    },
+    {
+        name: 'digs a tunnel through a mound and leaves the rest of it',
+        timeout: 7 * MINUTE,
+        player_at: [7, 0, 11],
+        setup: async (w) => {
+            await w.fill(4, 0, 5, 10, 3, 9, 'dirt');
+            await w.command(`/give ${w.agent_name} iron_shovel 1`);
+            await w.lookAtBlock(7, 1, 9);
+        },
+        run: async (w) => {
+            const dirt = () => {
+                let count = 0;
+                for (let x = 4; x <= 10; x++) for (let y = 0; y <= 3; y++) for (let z = 5; z <= 9; z++)
+                    if (nameAt(w, x, y, z) === 'dirt') count++;
+                return count;
+            };
+            const whole = dirt();
+            await w.say('從我面前這裡往北挖一條通道，直直穿過這個土堆，寬一格、高兩格，其他地方不要動');
+            const open = () => [5, 6, 7, 8, 9].every(z => nameAt(w, 7, 0, z) === 'air' && nameAt(w, 7, 1, z) === 'air');
+            await w.until(open, 6 * MINUTE, 'a tunnel one wide and two high through the mound at the column looked at');
+            await w.untilSettled(MINUTE).catch(() => {});
+            const extra = whole - dirt() - 10;
+            if (extra > 3) throw new Error(`${extra} blocks of the mound outside the tunnel are gone`);
+            return `${extra} block(s) outside the tunnel gone`;
+        },
+    },
+    {
+        name: 'empties the chest the player looks at and not the other one',
+        timeout: 5 * MINUTE,
+        player_at: [7, 0, 8],
+        setup: async (w) => {
+            for (const [x, item] of [[5, 'iron_ingot'], [9, 'diamond']]) {
+                const p = w.at(x, 0, 5);
+                await w.command(`/setblock ${p.x} ${p.y} ${p.z} chest`);
+                await w.command(`/item replace block ${p.x} ${p.y} ${p.z} container.0 with ${item} 3`);
+            }
+            await w.lookAtBlock(9, 0, 5);
+        },
+        run: async (w) => {
+            await w.say('把這個箱子裡的東西全部拿出來');
+            await w.until(() => (w.agentInventory().diamond ?? 0) >= 3, 4 * MINUTE, 'the three diamonds to be in the bot\'s inventory');
+            await w.untilSettled(MINUTE).catch(() => {});
+            if ((w.agentInventory().iron_ingot ?? 0) > 0) throw new Error('it took from the other chest too');
+            const left = await countInChest(w, 5, 0, 5, 'iron_ingot');
+            if (left !== 3) throw new Error(`the other chest holds ${left} iron ingots, not 3`);
+        },
+    },
+    {
         name: 'waits for the morning without asking the model again and again',
         timeout: 6 * MINUTE,
         player_at: [6, 0, 9],
