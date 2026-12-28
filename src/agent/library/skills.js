@@ -6209,7 +6209,7 @@ export async function avoidEnemies(bot, distance=16, max_seconds=-1) {
     return true;
 }
 
-export async function stay(bot, seconds=30, strict=false) {
+export async function stay(bot, seconds=30, strict=false, until='') {
     /**
      * Stay in the current position until interrupted. The bot does not wander, but it still saves itself, defends
      * itself and flees, any of which ends the stay, and it picks up items dropped near it and comes back to its
@@ -6217,11 +6217,24 @@ export async function stay(bot, seconds=30, strict=false) {
      * @param {MinecraftBot} bot, reference to the minecraft bot.
      * @param {number} seconds, the number of seconds to stay. Defaults to 30. -1 for indefinite.
      * @param {boolean} strict, whether to pause every mode: no defending, no fleeing, no picking up. Defaults to false.
+     * @param {string} until, ends the stay early when it comes true: 'day', 'night' or 'player_near' (a player within 8 blocks). Defaults to '', which waits out the seconds.
      * @returns {Promise<boolean>} true if the bot stayed, false otherwise.
      * @example
      * await skills.stay(bot);
      * await skills.stay(bot, 60, true);
+     * await skills.stay(bot, 900, false, 'day'); // waits for the morning, a quarter of an hour at most
      **/
+    // waiting for something by staying a while and looking again costs a model request each time it looks
+    const awaited = {
+        day: () => bot.time.timeOfDay < 12500 || bot.time.timeOfDay > 23500,
+        night: () => bot.time.timeOfDay >= 13000 && bot.time.timeOfDay < 23000,
+        player_near: () => Object.values(bot.players).some(player => player.username !== bot.username && player.entity && player.entity.position.distanceTo(bot.entity.position) <= 8),
+    }[until];
+    if (until && !awaited) {
+        log(bot, `Can not wait until "${until}": it is one of day, night, player_near.`);
+        return false;
+    }
+    let came_true = false;
     // what would walk the bot off for no pressing reason is paused either way
     const paused = ['unstuck', 'hunting', 'torch_placing', 'item_collecting', 'elbow_room'];
     if (strict) paused.push('self_preservation', 'cowardice', 'self_defense', 'aggression');
@@ -6234,6 +6247,10 @@ export async function stay(bot, seconds=30, strict=false) {
     let start = Date.now();
     let floating = false;
     while (!bot.interrupt_code && (seconds === -1 || Date.now() - start < seconds*1000)) {
+        if (awaited?.()) {
+            came_true = true;
+            break;
+        }
         if (picks_up) {
             const item = bot.nearestEntity(entity => entity.name === 'item' && entity.position.distanceTo(bot.entity.position) < 8);
             if (!item || bot.inventory.emptySlotCount() <= 1) {
@@ -6260,7 +6277,8 @@ const carried = () => bot.inventory.items().reduce((sum, stack) => sum + stack.c
         await new Promise(resolve => setTimeout(resolve, floating ? 100 : 500));
     }
     if (floating) bot.setControlState('jump', false);
-    log(bot, `Stayed for ${(Date.now() - start)/1000} seconds${picked_up ? ', and picked up what was dropped nearby' : ''}.`);
+    const waited = until ? (came_true ? `, until ${until.replace('_', ' ')} came true` : `. It is not ${until.replace('_', ' ')} yet`) : '';
+    log(bot, `Stayed for ${Math.round((Date.now() - start)/1000)} seconds${waited}${picked_up ? ', and picked up what was dropped nearby' : ''}.`);
     return true;
 }
 

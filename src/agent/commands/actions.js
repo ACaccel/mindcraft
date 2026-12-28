@@ -397,13 +397,14 @@ export const actionsList = [
     },
     {
         name: '!stay',
-        description: 'Stay in the current location. You still defend yourself and avoid danger, which ends the stay, and you pick up items dropped near you. It is not a way to rest or heal.',
+        description: 'Stay in the current location. You still defend yourself and avoid danger, which ends the stay, and you pick up items dropped near you. It is not a way to rest or heal. To wait for the morning, the night or a player, give until with a generous number of seconds: one long stay, not several short ones.',
         params: {
             'seconds': { type: 'int', description: 'The number of seconds to stay. -1 for forever.', domain: [-1, Number.MAX_SAFE_INTEGER] },
             'strict': { type: 'boolean', description: 'Stay no matter what: pauses all modes, so you will not defend yourself, avoid danger or pick anything up. Only somewhere safe.', optional: true, default: false },
+            'until': { type: 'string', description: 'End the stay as soon as this comes true: "day", "night" or "player_near". Empty to wait out the seconds.', optional: true, default: '' },
         },
-        perform: runAsAction(async (agent, seconds, strict) => {
-            return await skills.stay(agent.bot, seconds, strict);
+        perform: runAsAction(async (agent, seconds, strict, until) => {
+            return await skills.stay(agent.bot, seconds, strict, until);
         })
     },
     {

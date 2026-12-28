@@ -305,6 +305,28 @@ export const tests = [
         }
     },
     {
+        name: 'a stay ends when what it waits for comes true',
+        run: async ({ bot, command }) => {
+            await command('/time set 12000');
+            await waitFor(() => bot.time.timeOfDay >= 12000 && bot.time.timeOfDay < 12400, 3000, 'the time to be set');
+            try {
+                const began = Date.now();
+                setTimeout(() => bot.chat('/time set 14000'), 1500);
+                assert.equal(await skills.stay(bot, 60, false, 'night'), true);
+                assert.ok(Date.now() - began < 10000, `stayed ${Date.now() - began} ms`);
+                assert.match(bot.output, /until night came true/);
+                bot.output = '';
+                assert.equal(await skills.stay(bot, 2, false, 'day'), true);
+                assert.match(bot.output, /It is not day yet/);
+                bot.output = '';
+                assert.equal(await skills.stay(bot, 2, false, 'tomorrow'), false);
+                assert.match(bot.output, /one of day, night, player_near/);
+            } finally {
+                await command('/time set 1000');
+            }
+        }
+    },
+    {
         name: 'checkPath tells whether a place can be walked to as the world is, and the ledger what was broken',
         run: async ({ bot, at, teleport, command, expectBlock }) => {
             await teleport(3, 0, 7);
