@@ -54,6 +54,30 @@ const PACKAGES = {
 export const PACKAGE_NAMES = Object.keys(PACKAGES);
 
 /**
+ * What generated code prints, which is what the model sees of its run. console.log there is this function, so
+ * it takes any number of values like console.log does: code prints a label and then the value it wants to check.
+ */
+export function logParts(bot, ...parts) {
+    skills.log(bot, parts.map(printed).join(' '));
+}
+
+function printed(value) {
+    if (typeof value === 'string') return value;
+    if (value instanceof Error) return value.message;
+    if (value && typeof value === 'object') {
+        try {
+            // a position says itself better than its fields do; a plain object only says "[object Object]"
+            const text = Array.isArray(value) ? '' : String(value);
+            if (text && !/^\[object .*\]$/.test(text)) return text;
+            return JSON.stringify(value) ?? text;
+        } catch {
+            return '[unprintable]';
+        }
+    }
+    return String(value);
+}
+
+/**
  * @param {import('mineflayer').Bot} bot the real mineflayer bot.
  * @returns {{ bot: object, endowments: object, unwrap: Function }} the `bot` to call generated code with, the
  *   globals for its compartment, and unwrap(value) to get the host's own object back from something it threw.
@@ -72,7 +96,7 @@ export function makeSandbox(bot) {
     const endowments = {
         skills: membrane.wrap(skills),
         world: membrane.wrap(world),
-        log: membrane.wrap(skills.log),
+        log: membrane.wrap(logParts),
         Vec3: membrane.wrap(Vec3),
         require: membrane.wrap((name) => load(String(name))),
     };

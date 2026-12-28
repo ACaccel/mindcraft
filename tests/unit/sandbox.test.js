@@ -209,3 +209,16 @@ test('only the listed packages can be required', async () => {
     await assert.rejects(run(bot, `require('fs');`), /Can not require 'fs'. Available in generated code: minecraft-data/);
     assert.deepEqual(PACKAGE_NAMES, ['minecraft-data', 'vec3', 'mineflayer-pathfinder', 'prismarine-item', 'prismarine-block', 'prismarine-entity', 'prismarine-recipe']);
 });
+
+test('what the code prints keeps every value, as console.log would', async () => {
+    const bot = makeBot();
+    bot.output = '';
+    // the coder turns console.log( into log(bot,
+    await run(bot, `
+        log(bot, 'distance to target:', (3.7).toFixed(2));
+        log(bot, 'block now:', 'stone', JSON.stringify({ half: 'top' }), { facing: 'south' }, [1, 2]);
+        log(bot, 'at', new Vec3(1, 2, 3), true, null, undefined);
+        log(bot, 'plain');
+    `);
+    assert.equal(bot.output, 'distance to target: 3.70\nblock now: stone {"half":"top"} {"facing":"south"} [1,2]\nat (1, 2, 3) true null undefined\nplain\n');
+});
