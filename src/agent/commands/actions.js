@@ -23,16 +23,23 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         // for a response with several commands, which goes on to the next only after one that worked. A skill
         // says it could not do its work by returning false, without throwing
         agent.last_action_ok = !!code_return.success && code_return.result !== false && !code_return.interrupted && !code_return.timedout;
-        // leave to break builds is for one action that breaks: it is gone when that has run, however it ended.
-        // An action that broke nothing has not used it: the walk up to the block is not what the player allowed
-        if (broke_before === undefined || /\bbroke\b/.test(agent.ledger.since(broke_before)))
-            builtAreas(agent.bot).endPermit();
+        endLeaveIfUsed(agent, broke_before);
         if (code_return.interrupted && !code_return.timedout)
             return;
         return code_return.message;
     }
 
     return wrappedAction;
+}
+
+/**
+ * Leave to break builds is for one action that breaks: it is gone when that has run, however it ended. An action
+ * that broke nothing has not used it: the walk up to the block is not what the player allowed.
+ * @param {number} [broke_before] - the ledger's mark from before the action; without a ledger every action uses it.
+ */
+function endLeaveIfUsed(agent, broke_before) {
+    if (broke_before === undefined || /\bbroke\b/.test(agent.ledger.since(broke_before)))
+        builtAreas(agent.bot).endPermit();
 }
 
 /** Tells a goal that is being worked on how one of its actions went. args are in the order of the command's params. */
@@ -77,7 +84,9 @@ export const actionsList = [
                     result = 'Error generating code: ' + e.toString();
                 }
             };
+            const broke_before = agent.ledger?.mark();
             const code_return = await agent.actions.runAction('action:newAction', actionFn, {timeout: settings.code_timeout_mins});
+            endLeaveIfUsed(agent, broke_before); // code breaks blocks like any action does
             // the coder says in words that it gave up, the action itself ran fine
             const gave_up = /^(Action failed|Code generation failed|Error generating code)/.test(result ?? '');
             noteAttempt(agent, 'newAction', [prompt], { ...code_return, success: code_return.success && !gave_up, message: result });
@@ -109,9 +118,15 @@ export const actionsList = [
                     run = { result: 'failed', message: `Error running the saved skill ${name}: ${e.toString()}` };
                 }
             };
-            await agent.actions.runAction('action:runSkill', actionFn, {timeout: settings.code_timeout_mins});
+            const broke_before = agent.ledger?.mark();
+            const code_return = await agent.actions.runAction('action:runSkill', actionFn, {timeout: settings.code_timeout_mins});
+            endLeaveIfUsed(agent, broke_before);
             // no run at all means something else cut in before it started: that is not a use of the skill
-            if (run) agent.saved_skills.record(name, run.result);
+            if (run) {
+                agent.saved_skills.record(name, run.result);
+                // a goal counts a skill that keeps failing the way it counts any action that does
+                noteAttempt(agent, 'runSkill', [name], { ...code_return, success: run.result === 'ok', interrupted: run.result === 'interrupted', message: run.message });
+            }
             agent.last_action_ok = run?.result === 'ok';
             return run?.message ?? undefined;
         }
