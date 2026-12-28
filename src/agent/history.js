@@ -2,6 +2,9 @@ import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
 import settings from './settings.js';
 
 
+// summaries that may fail in a row before the turns they were for are dropped from the conversation unsummarized
+const MAX_FAILED_SUMMARIES = 3;
+
 export class History {
     constructor(agent) {
         this.agent = agent;
@@ -12,6 +15,11 @@ export class History {
         mkdirSync(`./bots/${this.name}/histories`, { recursive: true });
 
         this.turns = [];
+
+        // Turns taken out of the window that the memory does not hold yet. The model still gets them, so nothing
+        // goes missing while a summary is being written, or when writing one fails
+        this.pending = [];
+        this.failed_summaries = 0;
 
         // Natural language memory as a summary of recent messages + previous memory
         this.memory = '';
@@ -31,15 +39,19 @@ export class History {
 
     // a turn is kept with the time it was added, for the records. The model gets its role and content only
     getHistory() { // expects an Examples object
-        return this.turns.map(({ role, content }) => JSON.parse(JSON.stringify({ role, content })));
+        return [...this.pending, ...this.turns].map(({ role, content }) => JSON.parse(JSON.stringify({ role, content })));
     }
 
+    /**
+     * Writes the memory anew from the old memory and the given turns.
+     * @returns {Promise<boolean>} false if the model gave nothing to store, and the old memory was kept.
+     */
     async summarizeMemories(turns) {
         console.log("Storing memories...");
         const new_memory = await this.agent.prompter.promptMemSaving(turns);
         if (!new_memory || new_memory.trim().length === 0) {
             console.warn('Memory summary came back empty, keeping the old memory.');
-            return;
+            return false;
         }
         this.memory = new_memory;
 
@@ -52,6 +64,7 @@ export class History {
         }
 
         console.log("Memory updated to: ", this.memory);
+        return true;
     }
 
     async appendFullHistory(to_store) {
@@ -70,7 +83,7 @@ export class History {
         }
     }
 
-    async add(name, content) {
+    add(name, content) {
         let role = 'assistant';
         if (name === 'system') {
             role = 'system';
@@ -81,10 +94,19 @@ export class History {
         }
         this.turns.push({role, content, time: Date.now()});
 
-        // one compaction at a time: not every caller waits for add, and two at once summarized from the same old
-        // memory, so the later one to finish threw the other's away
+        // Compaction asks the model for a summary, which takes seconds, so it runs behind the conversation and add
+        // does not wait for it. One at a time: two at once summarized from the same old memory, and the later one
+        // to finish threw the other's away
         this.compacting = (this.compacting ?? Promise.resolve()).then(() => this.compact()).catch(err => console.error('Error compacting history:', err));
-        await this.compacting;
+    }
+
+    /** Resolves once every compaction that was started has finished. */
+    async idle() {
+        let last;
+        do {
+            last = this.compacting;
+            await last;
+        } while (last !== this.compacting);
     }
 
     async compact() {
@@ -92,16 +114,33 @@ export class History {
         let chunk = this.turns.splice(0, this.summary_chunk_size);
         while (this.turns.length > 0 && this.turns[0].role === 'assistant')
             chunk.push(this.turns.shift()); // remove until turns starts with system/user message
+        this.pending.push(...chunk);
 
-        await this.summarizeMemories(chunk.map(({ role, content }) => ({ role, content })));
-        await this.appendFullHistory(chunk);
+        let stored = false;
+        try {
+            stored = await this.summarizeMemories(this.pending.map(({ role, content }) => ({ role, content })));
+        } catch (err) {
+            console.error('Error summarizing memories:', err);
+        }
+        if (!stored) {
+            // the turns wait for the next compaction, which summarizes them with its own. Not forever: a model
+            // that keeps failing would let the conversation grow without end
+            this.failed_summaries++;
+            if (this.failed_summaries < MAX_FAILED_SUMMARIES) return;
+            console.warn(`No memory summary after ${this.failed_summaries} tries. ${this.pending.length} turns leave the conversation without one.`);
+        }
+        this.failed_summaries = 0;
+        const done = this.pending.splice(0);
+        await this.appendFullHistory(done);
+        if (this.agent.self_prompter) this.save(); // the agent saves after its own turns, and this ends after them
     }
 
     async save() {
         try {
             const data = {
                 memory: this.memory,
-                turns: this.turns,
+                // turns still waiting for a summary are saved as part of the conversation, and wait again after a restart
+                turns: [...this.pending, ...this.turns],
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 // the timers that are running, with the time each was set at, so that a restart can start them again
@@ -134,6 +173,7 @@ export class History {
 
     clear() {
         this.turns = [];
+        this.pending = [];
         this.memory = '';
     }
 }
