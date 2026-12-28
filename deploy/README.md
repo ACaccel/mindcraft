@@ -101,6 +101,8 @@ proxy does not weaken them.
 - Checked work: with `verify_work` on in `settings.js`, each action result ends with the blocks the bot broke
   and placed during it (also those a walk dug or left behind), a finished step is told the same, and a goal
   that has a condition is sent back once when the bot ends it without having looked at the world.
+  Steps too long to check, and a player's goal with no condition, are sent back once. What was tried in the
+  step in hand is kept, and a method that failed twice in a row is pointed out in the next goal round.
   `!checkPath` tells whether a place can be walked to without breaking or placing a block.
 - Situation: with `situation` on in `settings.js`, every request tells the
   model where the bot is, the ground around it, who and what it can see, and

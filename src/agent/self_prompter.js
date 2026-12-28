@@ -51,6 +51,7 @@ export class SelfPrompter {
             msg += `${intent.interrupted_by} spoke to you while you were working. If what they said is not answered yet, answer it first, in a line. Then say in a few words that you are going back to your work, and go on where you were. `;
             intent.interrupted_by = null;
         }
+        msg += intent.repeatWarning();
         const hand = intent.stepInHand();
         msg += `You are working on your goal: '${this.prompt}'. `;
         if (hand)

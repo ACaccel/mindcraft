@@ -18,6 +18,7 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
             return await actionFn(agent, ...args);
         };
         const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
+        noteAttempt(agent, actionLabel, args, code_return);
         // for a response with several commands, which goes on to the next only after one that worked. A skill
         // says it could not do its work by returning false, without throwing
         agent.last_action_ok = !!code_return.success && code_return.result !== false && !code_return.interrupted && !code_return.timedout;
@@ -29,6 +30,14 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
     }
 
     return wrappedAction;
+}
+
+/** Tells a goal that is being worked on how one of its actions went. args are in the order of the command's params. */
+function noteAttempt(agent, label, args, code_return) {
+    if (!agent.intent || !agent.self_prompter?.isActive()) return;
+    const names = Object.keys(actionsList.find(action => action.name === `!${label}`).params ?? {});
+    const given = Object.fromEntries(names.map((name, i) => [name, args[i]]).filter(([, value]) => value !== undefined && value !== null));
+    agent.intent.noteAttempt(label, given, code_return);
 }
 
 /**
@@ -65,7 +74,10 @@ export const actionsList = [
                     result = 'Error generating code: ' + e.toString();
                 }
             };
-            await agent.actions.runAction('action:newAction', actionFn, {timeout: settings.code_timeout_mins});
+            const code_return = await agent.actions.runAction('action:newAction', actionFn, {timeout: settings.code_timeout_mins});
+            // the coder says in words that it gave up, the action itself ran fine
+            const gave_up = /^(Action failed|Code generation failed|Error generating code)/.test(result ?? '');
+            noteAttempt(agent, 'newAction', [prompt], { ...code_return, success: code_return.success && !gave_up, message: result });
             return result;
         }
     },
@@ -391,9 +403,9 @@ export const actionsList = [
         },
         perform: function (agent, prompt, done_when, steps, aside) {
             const budget = agent.proactive?.activityBudget() ?? null;
-            const refused = agent.self_prompter.start(prompt, budget, { done_when, steps, aside, asked_by: budget ? '' : (agent.last_speaker ?? '') });
+            const refused = agent.self_prompter.start(prompt, budget, { done_when, steps, aside, asked_by: budget ? '' : (agent.last_speaker ?? ''), written: !!(prompt || steps) });
             if (refused) return refused;
-            if (agent.intent?.current) return 'Goal set.\n' + agent.intent.render();
+            if (agent.intent?.current) return ['Goal set.', ...agent.intent.advice, agent.intent.render()].join('\n');
         }
     },
     {

@@ -179,7 +179,7 @@
     },
     "verify_work": {
         "type": "boolean",
-        "description": "Adds to each action's result what the bot broke and placed during it, adds the same to a step marked done, and sends back the end of a goal that has a condition once if the world was not looked at since the last step.",
+        "description": "Adds to each action's result what the bot broke and placed during it, adds the same to a step marked done, and sends back the end of a goal that has a condition once if the world was not looked at since the last step. With a kept intent it also sends back, once per goal, steps too long to check and a player's goal with no condition, keeps what was tried in the step in hand, and warns when the same action keeps failing.",
         "default": false
     },
     "intent": {

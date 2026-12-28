@@ -119,3 +119,89 @@ test('a saved file that is not what was written is read as far as it makes sense
     assert.equal(intent.current, null);
     assert.equal(store().had_file, false);
 });
+
+// ---- checked work: steps that can be checked, and what was tried
+
+const checked = (agent = { name: `bot${names++}` }) => Object.assign(new IntentStore(agent), { verify: true });
+const long = 'go to the forest, cut twenty logs, carry them home, saw them into planks and build the floor of the house';
+const ran = (result, message = '', more = {}) => ({ success: true, result, message: `Action output:\n${message}\n`, interrupted: false, timedout: false, ...more });
+
+test('one long step is refused once, keeps the goal, and is then taken', () => {
+    const intent = checked();
+    intent.begin({ goal: 'a floor', done_when: 'planks at y 64', steps: long, written: true });
+    assert.equal(intent.current.goal, 'a floor');
+    assert.deepEqual(intent.current.steps, []);
+    assert.match(intent.advice.join(), /Split the work into several short steps/);
+    intent.begin({ goal: 'a floor', steps: long, written: true });
+    assert.equal(intent.stepInHand().step.text, long);
+    assert.deepEqual(intent.advice, []);
+});
+
+test('replan refuses a long step once per goal, several short ones pass', () => {
+    const intent = checked();
+    intent.begin({ goal: 'a floor', steps: 'cut logs; lay planks', written: true });
+    assert.match(intent.replan(long), /were not taken/);
+    assert.equal(intent.stepInHand().step.text, 'cut logs');
+    assert.match(intent.replan(long), /1 new steps/);
+    intent.begin({ goal: 'a wall', steps: `${'a'.repeat(100)}; b`, written: true });
+    assert.equal(intent.current.steps.length, 2, 'among several, more detail is fine');
+    assert.match(intent.replan(`${'a'.repeat(200)}; b`), /were not taken/);
+});
+
+test('a goal for a player with no done_when is asked for one once, and keeps its progress', () => {
+    const intent = checked();
+    intent.begin({ goal: 'a floor', asked_by: 'Steve', steps: 'cut logs; lay planks', written: true });
+    assert.match(intent.advice.join(), /done_when/);
+    intent.stepDone();
+    intent.begin({ goal: 'a floor', asked_by: 'Steve', written: true });
+    assert.deepEqual(intent.advice, []);
+    intent.begin({ goal: 'a floor', done_when: 'planks at y 64', written: true });
+    assert.equal(intent.stepInHand().step.text, 'lay planks');
+});
+
+test('side jobs, budgeted goals, goals taken up again and the setting off are not checked', () => {
+    for (const [verify, details] of [[true, { aside: true }], [true, { budgeted: true }], [true, { written: false }], [false, {}]]) {
+        const intent = Object.assign(checked(), { verify });
+        intent.begin({ goal: 'a floor', asked_by: 'Steve', steps: long, written: true, ...details });
+        assert.deepEqual(intent.advice, []);
+        assert.equal(intent.current.steps.length, 1);
+        if (details.aside || details.budgeted) assert.match(intent.replan(long), /1 new steps/);
+    }
+});
+
+test('what was tried is kept with the step, capped, saved and shown', () => {
+    const agent = { name: `bot${names++}` };
+    const intent = checked(agent);
+    intent.begin({ goal: 'a floor', steps: 'cut logs; lay planks' });
+    for (let i = 0; i < 10; i++) intent.noteAttempt('collectBlocks', { type: 'oak_log', num: i }, ran(true, 'Collected.'));
+    intent.noteAttempt('goTo', { target: { block_loc: [1, 64, 2] } }, ran(false, `No path found.\n${'x'.repeat(300)}`));
+    assert.equal(intent.stepInHand().step.attempts.length, 8);
+    assert.ok(intent.stepInHand().step.attempts.at(-1).line.length <= 120);
+    const after = checked(agent);
+    after.load();
+    assert.match(after.render(), /Tried in this step, latest last:\n- collectBlocks type=oak_log num=3: ok \(Collected\.\)/);
+    assert.match(after.render(), /- goTo target=\{"block_loc":\[1,64,2\]\}: failed/);
+    after.stepDone();
+    assert.ok(!after.render().includes('Tried'), 'a new step starts clean');
+});
+
+test('the same action failing again is pointed out, interruptions are not failures', () => {
+    const intent = checked();
+    intent.begin({ goal: 'get home' });
+    const go = (x, run) => intent.noteAttempt('goTo', { target: { block_loc: [x, 64, 2] } }, run);
+    go(1, ran(false, 'No path found.'));
+    assert.equal(intent.repeatWarning(), '');
+    go(1, ran(false, '', { interrupted: true }));
+    assert.equal(intent.repeatWarning(), '');
+    go(2, ran(false, 'No path found.'));
+    assert.match(intent.repeatWarning(), /goTo .* has failed 2 times in a row: No path found\.\. Do not repeat it unchanged/);
+    go(1, ran(undefined, '', { interrupted: true, timedout: true }));
+    assert.match(intent.repeatWarning(), /^STOP: .*3 times/);
+    go(100, ran(false, 'No path found.'));
+    assert.equal(intent.repeatWarning(), '', 'somewhere else is another try');
+    go(100, ran(true, '', { timedout: true }));
+    assert.equal(intent.current.attempts.at(-1).outcome, 'ok', 'a time out flag left over from before');
+    intent.verify = false;
+    go(1, ran(false));
+    assert.equal(intent.current.attempts.length, 6);
+});

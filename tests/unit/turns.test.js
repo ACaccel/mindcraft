@@ -383,3 +383,33 @@ agentTest('a goal keeps its steps, and goes back to the step in hand after a pla
         agent.self_prompter.cooldown = 2000;
     }
 });
+
+agentTest('actions of a goal are kept with its step, and failing twice is said in the next round', async () => {
+    const { IntentStore } = await import('../../src/agent/intent.js');
+    setSettings({ ...base_settings, verify_work: true });
+    agent.intent = new IntentStore(agent);
+    agent.self_prompter.cooldown = 10;
+    const rounds = [];
+    const respond = (history) => {
+        const last = history[history.length - 1].content;
+        if (/steve: make a sandwich/.test(last))
+            return block('goal', { prompt: 'a sandwich', steps: 'eat the bread' });
+        if (/working on your goal/.test(last)) {
+            rounds.push(last);
+            return /has failed 2 times/.test(last) ? block('endGoal') : eat('bread');
+        }
+        return '';
+    };
+    for (let i = 0; i < 20; i++) agent.script.push(respond);
+    try {
+        await agent.handleMessage('steve', 'make a sandwich');
+        for (let i = 0; i < 300 && (agent.self_prompter.isActive() || agent.self_prompter.loop_active); i++) await sleep(20);
+        assert.match(system().find(message => message.startsWith('Goal set.')), /a done_when/);
+        assert.match(rounds.at(-1), /consume item_name=bread has failed 2 times in a row: .*bread.*Do not repeat it unchanged/);
+        assert.equal(rounds.length, 3);
+    } finally {
+        await agent.self_prompter.stop(false);
+        agent.intent = null;
+        agent.self_prompter.cooldown = 2000;
+    }
+});
