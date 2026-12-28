@@ -47,6 +47,11 @@ export class Examples {
         if (this.select_num === 0)
             return [];
 
+        // nothing to choose from: the examples are given as they are, in their own order, so that the text they
+        // make is the same for every request and can sit in the cached part of a prompt
+        if (this.examples.length <= this.select_num)
+            return JSON.parse(JSON.stringify(this.examples));
+
         let turn_text = this.turnsToText(turns);
         if (this.model !== null) {
             let embedding = await this.model.embed(turn_text);

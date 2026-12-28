@@ -132,7 +132,7 @@ export class IntentStore {
         const intent = this.current;
         if (!intent?.done_when || this.looked || this.end_refused) return null;
         this.end_refused = true;
-        return `Not ended yet. This goal is done when: ${intent.done_when}. You have not looked since your last step. Check it in the world first, with a command that reads it (scanBlocks, blockAt, inventory, checkPath or the like), then use endGoal again. If it can not be reached, say why and use endGoal again.`;
+        return `Not ended yet. This goal is done when: ${intent.done_when}. You have not looked since your last step. Check it in the world first, with a command that reads it (scanBlocks, blockAt, viewChest, checkPath or the like), then use endGoal again. If it can not be reached, say why and use endGoal again.`;
     }
 
     load() {

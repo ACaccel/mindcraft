@@ -12,6 +12,7 @@ import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'fs';
 import path from 'path';
+import process from 'process';
 import { connect, buildSite, removeSite, makeContext, sleep, waitFor, Vec3 } from '../agent/site.js';
 import { startAgent } from '../agent/harness.js';
 import { scenarios } from './scenarios.js';
@@ -137,6 +138,7 @@ async function main() {
                         intent: { enabled: true }, situation: { enabled: true, sight_only: true, max_chars: 1600 },
                         talk_while_working: true, verify_work: true, saved_skills: { enabled: true, max: 30 },
                         relevant_docs_count: -1, pause_when_alone_secs: 0, proactive: { preset: 'off' },
+                        blocked_actions: ['!stats', '!inventory'], num_examples: 2,
                         ...(scenario.settings ?? {}),
                     },
                 });

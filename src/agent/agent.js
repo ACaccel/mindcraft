@@ -259,10 +259,22 @@ export class Agent {
         }
         if (save_data?.timers?.length) this.restoreTimers(save_data.timers);
         if (note) this.bot.modes.behavior_log += note + '\n';
-        if (init_message) {
+        if (init_message && !await this._nobodyToGreet()) {
             await this.handleMessage('system', init_message, 2);
         }
         // with no message it says nothing, and waits to be spoken to
+    }
+
+    /**
+     * Whether the message a start is greeted with would be said to an empty server. Where work is paused when
+     * nobody is online (pause_when_alone_secs), a restart at night is not worth a model request either.
+     */
+    async _nobodyToGreet() {
+        if (!(settings.pause_when_alone_secs > 0)) return false;
+        const watch = new AloneWatch(this);
+        if (watch.humans().length > 0) return false;
+        await new Promise(resolve => setTimeout(resolve, 3000)); // the list of players is not complete right after the spawn
+        return watch.humans().length === 0;
     }
 
     requestInterrupt() {

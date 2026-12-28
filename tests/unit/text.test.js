@@ -51,3 +51,15 @@ test('a missing embedding model is reported once for each reason', (t) => {
     warnNoEmbeddings(new Error('connection refused'));
     assert.equal(warn.mock.callCount(), 2);
 });
+
+test('examples that leave nothing to choose from come in their own order every time', async () => {
+    const examples = new Examples(null, 2);
+    await examples.load([
+        [{ role: 'user', content: 'steve: 幫我砍十個橡木' }, { role: 'assistant', content: '好。' }],
+        [{ role: 'user', content: 'alex: 這個屋頂好看嗎' }, { role: 'assistant', content: '好看。' }],
+    ]);
+    const first = await examples.getRelevant([{ role: 'user', content: 'alex: 屋頂好看嗎' }]);
+    const second = await examples.getRelevant([{ role: 'user', content: 'steve: 去砍橡木' }]);
+    assert.deepEqual(first, second);
+    assert.match(first[0][0].content, /橡木/);
+});
