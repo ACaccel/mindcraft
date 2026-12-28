@@ -54,6 +54,10 @@ proxy does not weaken them.
 
 - Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
   `./bot restart`.
+- Work: `code_model` writes the code of `!newAction`, and `goal_model` takes the
+  turns of a goal a player set. Both are Sonnet here while chat stays on
+  Haiku: work needs the judgment, chat needs the speed. Leave them out to use
+  `model` for everything.
 - Memory: `memory_model` in `profile.json` is the model that stores memories,
   apart from the one that talks. It runs behind the conversation, so a slower
   and better model costs no waiting. Delete `facts.json` to make the bot

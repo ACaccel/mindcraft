@@ -394,6 +394,21 @@ test('memories are stored by the memory model when the profile names one', async
     assert.deepEqual(asked, ['memory']);
 });
 
+test('the turns of a goal a player set go to the goal model, small talk and self-set goals do not', async () => {
+    const { prompter, agent } = prompterWith({ model: { api: 'mock' }, goal_model: { api: 'mock' }, conversing: 'Rules' });
+    const asked = [];
+    prompter.chat_model.sendRequest = () => { asked.push('chat'); return Promise.resolve('hi'); };
+    prompter.goal_model.sendRequest = () => { asked.push('goal'); return Promise.resolve('on it'); };
+    const turn = [{ role: 'user', content: 'steve: hi' }];
+    await prompter.promptConvo(turn);
+    agent.self_prompter = { isStopped: () => false, isActive: () => true, budget: null };
+    await prompter.promptConvo(turn);
+    agent.self_prompter.budget = { max_minutes: 5, max_prompts: 10 };
+    await prompter.promptConvo(turn);
+    assert.deepEqual(asked, ['chat', 'goal', 'chat']);
+    assert.equal(prompterWith({ model: { api: 'mock' } }).prompter.goal_model.constructor.name, prompter.chat_model.constructor.name);
+});
+
 test('and by the chat model when it does not', async () => {
     const { prompter } = prompterWith({ model: { api: 'mock' } });
     assert.equal(prompter.memory_model, prompter.chat_model);

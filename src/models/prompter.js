@@ -54,6 +54,10 @@ export class Prompter {
             this.code_model = this.chat_model;
         }
 
+        // a goal a player set is work that takes judgment over many steps, while small talk does not: the turns
+        // of such a goal can be given a better model than the one that chats
+        this.goal_model = this.profile.goal_model ? createModel(selectAPI(this.profile.goal_model)) : this.chat_model;
+
         // storing memories decides what the agent still knows next month, and runs behind the conversation: it can
         // be given a better and slower model than the one that talks
         if (this.profile.memory_model) {
@@ -230,11 +234,14 @@ export class Prompter {
             let prompt = this.profile.conversing;
             prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
             this.last_system_prompt = prompt.replaceAll(CACHE_BREAK, '\n'); // kept for the MindServer page
-            prompt = this.promptFor(this.chat_model, prompt);
+            // a goal the agent set itself when idle has a budget, and stays with the chat model
+            const prompter = this.agent.self_prompter;
+            const model = prompter?.isActive?.() && !prompter.budget ? this.goal_model : this.chat_model;
+            prompt = this.promptFor(model, prompt);
             let generation;
 
             try {
-                generation = await this.chat_model.sendRequest(messages, prompt);
+                generation = await model.sendRequest(messages, prompt);
                 if (typeof generation !== 'string') {
                     console.error('Error: Generated response is not a string', generation);
                     throw new Error('Generated response is not a string');
