@@ -210,6 +210,12 @@ export class Prompter {
             prompt = prompt.replaceAll('$SELF_PROMPT', self_prompt);
         }
 
+        // after the others, so that a "$" word in a description is not filled in
+        if (prompt.includes('$SAVED_SKILLS')) {
+            const list = this.agent.saved_skills?.render() ?? '';
+            prompt = prompt.replaceAll('$SAVED_SKILLS', () => list ? `Saved skills (run them with runSkill):\n${list}\n` : '');
+        }
+
         // check if there are any remaining placeholders with syntax $<word>
         let remaining = prompt.match(/\$[A-Z_]+/g);
         if (remaining !== null) {

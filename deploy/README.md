@@ -66,6 +66,10 @@ proxy does not weaken them.
   turns of a goal a player set. Both are Sonnet here while chat stays on
   Haiku: work needs the judgment, chat needs the speed. Leave them out to use
   `model` for everything.
+- Saved skills: with `saved_skills` on in `settings.js`, the bot can keep the code of a `!newAction` that ran
+  to the end (`!saveSkill`), run it again without having it written anew (`!runSkill`) and delete it
+  (`!forgetSkill`). A skill has no params. They are kept in `bots/<name>/skills/`, run in the same sandbox
+  as fresh code, and are listed to the bot with every request.
 - Memory: `memory_model` in `profile.json` is the model that stores memories,
   apart from the one that talks. It runs behind the conversation, so a slower
   and better model costs no waiting. Delete `facts.json` to make the bot

@@ -68,6 +68,8 @@ const settings = {
     "verify_work": true,
     // keep the goal and its steps in a file of their own, apart from the conversation
     "intent": { "enabled": true },
+    // keep code that worked under a name, to be run again without writing it anew
+    "saved_skills": { "enabled": true, "max": 30 },
     // prompt the bot on game events too, at a low rate; see src/agent/proactive.js
     "proactive": {
         "preset": "active",

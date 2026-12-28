@@ -1,6 +1,7 @@
 import process from 'process';
 import { History } from './history.js';
 import { Coder } from './coder.js';
+import { SavedSkills, SKILL_COMMANDS } from './saved_skills.js';
 import { VisionInterpreter } from './vision/vision_interpreter.js';
 import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
@@ -81,6 +82,7 @@ export class Agent {
 
         this.history = new History(this);
         this.coder = new Coder(this);
+        this.saved_skills = settings.saved_skills?.enabled ? new SavedSkills(this) : null;
         this.self_prompter = new SelfPrompter(this);
         this.intent = settings.intent?.enabled ? new IntentStore(this) : null;
         if (this.intent && load_mem) this.intent.load();
@@ -95,6 +97,7 @@ export class Agent {
         this.blocked_actions = settings.blocked_actions;
         blacklistCommands(this.blocked_actions);
         if (!this.intent) blacklistCommands(['!nextStep', '!replan']); // they need the kept intent
+        if (!this.saved_skills) blacklistCommands(SKILL_COMMANDS);
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
@@ -523,7 +526,7 @@ export class Agent {
             if (i > 0) await new Promise(resolve => setTimeout(resolve, 50));
 
             // a look at the world, which the end of a goal with a condition wants to have had
-            if (!isAction(command.commandName) && !['!goal', '!endGoal', '!nextStep', '!replan', '!stop'].includes(command.commandName))
+            if (!isAction(command.commandName) && !['!goal', '!endGoal', '!nextStep', '!replan', '!stop', '!saveSkill', '!forgetSkill'].includes(command.commandName))
                 this.intent?.noteLook();
             if (from_player && (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))) {
                 this.work_changes++;

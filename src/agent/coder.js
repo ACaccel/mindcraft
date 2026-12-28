@@ -78,6 +78,8 @@ export class Coder {
 
         this.prewarm_promise = this._prewarmEslint();
         this.abandoned_answer = null; // a request for code that was interrupted and has not come back yet
+        // the code of the last newAction that ran to its end, null if the last one did not, undefined before the first
+        this.last_run_code = undefined;
     }
 
     /**
@@ -103,6 +105,7 @@ export class Coder {
     }
 
     async generateCode(agent_history) {
+        this.last_run_code = null;
         this.agent.bot.modes.pause('unstuck');
         lockdown();
         // this message history is transient and only maintained in this function
@@ -170,40 +173,26 @@ export class Coder {
                 });
                 continue;
             }
-            code = res.substring(res.indexOf('```')+3, res.lastIndexOf('```'));
-            const result = await this._stageCode(code);
-            const lintResult = await this._lintCode(result.src_lint_copy);
-            if (lintResult) {
-                const message = 'Error: Code lint error:'+'\n'+lintResult+'\nPlease try again.';
-                console.warn("Linting error:"+'\n'+lintResult+'\n');
+            code = this._sanitizeCode(res.substring(res.indexOf('```')+3, res.lastIndexOf('```')));
+            const run = await this._runCode(code);
+            if (run.failed === 'lint') {
+                const message = 'Error: Code lint error:'+'\n'+run.error+'\nPlease try again.';
+                console.warn("Linting error:"+'\n'+run.error+'\n');
                 messages.push({ role: 'assistant', content: res });
                 messages.push({ role: 'system', content: message });
                 continue;
             }
-            let executionModule;
-            try {
-                executionModule = this._compileCode(result.src);
-            } catch (e) {
-                console.warn('Generated code could not be compiled: ' + e.toString());
+            if (run.failed === 'compile') {
+                console.warn('Generated code could not be compiled: ' + run.error.toString());
                 messages.push({ role: 'assistant', content: res });
-                messages.push({ role: 'system', content: `Error: your code could not be compiled: ${e.toString()}\nPlease try again.` });
+                messages.push({ role: 'system', content: `Error: your code could not be compiled: ${run.error.toString()}\nPlease try again.` });
                 continue;
             }
-
-            try {
-                console.log('Executing code...');
-                await executionModule.main();
-
-                const code_output = this.agent.actions.getBotOutputSummary();
-                // what the code printed is what the conversation keeps. The code itself is a few thousand
-                // characters a run and stays in its file, or a handful of runs fill the window with code
-                const summary = `Agent wrote this code and ran it (kept in ${this.last_code_file}, not shown here).\nCode Output:\n` + code_output;
-                return summary;
-            } catch (e) {
+            if (run.failed === 'run') {
                 if (this.agent.bot.interrupt_code)
                     return null;
-                e = executionModule.unwrap(e); // an error thrown by a skill comes out of the sandbox wrapped
-                
+                const e = run.unwrap(run.error); // an error thrown by a skill comes out of the sandbox wrapped
+
                 console.warn('Generated code threw error: ' + e.toString());
                 console.warn('trying again...');
 
@@ -217,11 +206,65 @@ export class Coder {
                     role: 'system',
                     content: `Code Output:\n${code_output}\nCODE EXECUTION THREW ERROR: ${e.toString()}\n Please try again:`
                 });
+                continue;
             }
+
+            // code that was interrupted returns too, but did not do all it was written to do
+            if (!this.agent.bot.interrupt_code)
+                this.last_run_code = code;
+            const code_output = this.agent.actions.getBotOutputSummary();
+            // what the code printed is what the conversation keeps. The code itself is a few thousand
+            // characters a run and stays in its file, or a handful of runs fill the window with code
+            const summary = `Agent wrote this code and ran it (kept in ${this.last_code_file}, not shown here).\nCode Output:\n` + code_output;
+            return summary;
         }
         return `Code generation failed after ${MAX_ATTEMPTS} attempts.`;
     }
     
+    /**
+     * The one way code is run, whether the model just wrote it or it was saved: written to a file, linted,
+     * compiled into the sandbox with interrupt checks, and run.
+     * @param {string} code - the body of the async function, as _sanitizeCode leaves it.
+     * @returns {Promise<{failed: null | 'lint' | 'compile' | 'run', error?: any, unwrap?: Function}>}
+     */
+    async _runCode(code) {
+        const result = await this._stageCode(code);
+        const lintResult = await this._lintCode(result.src_lint_copy);
+        if (lintResult)
+            return { failed: 'lint', error: lintResult };
+        let executionModule;
+        try {
+            executionModule = this._compileCode(result.src);
+        } catch (e) {
+            return { failed: 'compile', error: e };
+        }
+        try {
+            console.log('Executing code...');
+            await executionModule.main();
+        } catch (e) {
+            return { failed: 'run', error: e, unwrap: executionModule.unwrap };
+        }
+        return { failed: null };
+    }
+
+    /**
+     * Runs a saved skill, inside an action like newAction.
+     * @returns {Promise<{result: 'ok' | 'failed' | 'interrupted', message: string | null}>}
+     */
+    async runSavedCode(name, code) {
+        this.agent.bot.modes.pause('unstuck');
+        lockdown();
+        const run = await this._runCode(code);
+        if (this.agent.bot.interrupt_code)
+            return { result: 'interrupted', message: null };
+        const output = this.agent.actions.getBotOutputSummary();
+        if (!run.failed)
+            return { result: 'ok', message: `Ran the saved skill ${name}.\nCode Output:\n${output}` };
+        const error = run.failed === 'run' ? run.unwrap(run.error) : run.error;
+        console.warn(`Saved skill ${name} failed: ${error}`);
+        return { result: 'failed', message: `The saved skill ${name} failed.\nCode Output:\n${output}\nError: ${error}` };
+    }
+
     async  _lintCode(code) {
         await this.prewarm_promise;
         let result = '#### CODE ERROR INFO ###\n';
@@ -272,7 +315,6 @@ export class Coder {
     }
     // write custom code to file and prepare the sources for linting and evaluation
     async _stageCode(code) {
-        code = this._sanitizeCode(code);
         let src = '';
         code = code.replaceAll('console.log(', 'log(bot,');
         code = code.replaceAll('log("', 'log(bot,"');

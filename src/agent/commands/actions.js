@@ -82,6 +82,38 @@ export const actionsList = [
         }
     },
     {
+        name: '!runSkill',
+        description: 'Run a skill you saved with saveSkill. It takes no params of its own and does exactly what the saved code did, so it suits routines that find their own targets, like harvesting the mature wheat in the field and replanting. Use it instead of writing the same routine again with newAction.',
+        params: {
+            'name': { type: 'string', description: 'The name of the saved skill.' }
+        },
+        perform: async function (agent, name) {
+            const refuse = (why) => { agent.last_action_ok = false; return why; };
+            if (!agent.saved_skills) return refuse('Saved skills are not enabled.');
+            if (!settings.allow_insecure_coding) return refuse('Saved skills are code, and running code is disabled in settings. Notify the user.');
+            let code;
+            try {
+                code = agent.saved_skills.code(name);
+            } catch (e) {
+                return refuse(e.message);
+            }
+            if (code === null) return refuse(`There is no saved skill named "${name}".`);
+            let run = null;
+            const actionFn = async () => {
+                try {
+                    run = await agent.coder.runSavedCode(name, code);
+                } catch (e) {
+                    run = { result: 'failed', message: `Error running the saved skill ${name}: ${e.toString()}` };
+                }
+            };
+            await agent.actions.runAction('action:runSkill', actionFn, {timeout: settings.code_timeout_mins});
+            // no run at all means something else cut in before it started: that is not a use of the skill
+            if (run) agent.saved_skills.record(name, run.result);
+            agent.last_action_ok = run?.result === 'ok';
+            return run?.message ?? undefined;
+        }
+    },
+    {
         name: '!stop',
         description: 'Force stop all actions and commands that are currently executing.',
         perform: async function (agent) {

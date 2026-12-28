@@ -335,6 +335,42 @@ export const queryList = [
         }
     },
     {
+        name: '!saveSkill',
+        description: 'Keep the code of your last newAction, which must have run to its end without an error, as a skill that runSkill runs again. A skill has no params: it does what the code did, so keep routines that find their own targets, like harvesting the mature wheat in the field and replanting, not work on fixed one-time positions.',
+        params: {
+            'name': { type: 'string', description: 'Lowercase letters, digits and underscores, at most 40. A skill of the same name is replaced.' },
+            'description': { type: 'string', description: 'In one short sentence, what the routine does.' },
+        },
+        perform: function (agent, name, description) {
+            if (!agent.saved_skills) return 'Saved skills are not enabled.';
+            const code = agent.coder.last_run_code;
+            if (code === undefined) return `\nNot saved. There is no code to save: use newAction first.\n`;
+            if (code === null) return `\nNot saved. Your last newAction failed or was interrupted before it ran to the end.\n`;
+            try {
+                const added = agent.saved_skills.add(name, description, code);
+                if (added.error) return `\nNot saved. ${added.error}\n`;
+                return `\n${added.replaced ? 'Replaced' : 'Saved'} the skill ${name}.\n`;
+            } catch (e) {
+                return `\nNot saved. ${e.message}\n`;
+            }
+        }
+    },
+    {
+        name: '!forgetSkill',
+        description: 'Delete a saved skill.',
+        params: {
+            'name': { type: 'string', description: 'The name of the saved skill.' },
+        },
+        perform: function (agent, name) {
+            if (!agent.saved_skills) return 'Saved skills are not enabled.';
+            try {
+                return agent.saved_skills.remove(name) ? `\nForgot the skill ${name}.\n` : `\nThere is no saved skill named "${name}".\n`;
+            } catch (e) {
+                return `\nNot forgotten. ${e.message}\n`;
+            }
+        }
+    },
+    {
         name: '!getCraftingPlan',
         description: "Provides a comprehensive crafting plan for a specified item. This includes a breakdown of required ingredients, the exact quantities needed, and an analysis of missing ingredients or extra items needed based on the bot's current inventory.",
         params: {

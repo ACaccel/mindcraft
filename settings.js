@@ -71,6 +71,9 @@ const settings = {
     "verify_work": false,
     // keep the goal and its steps in a file of their own, apart from the conversation
     "intent": { "enabled": false },
+    // let the bot keep code that worked under a name and run it again (!saveSkill, !runSkill, !forgetSkill), at
+    // most max of them, in bots/<name>/skills. Running them needs allow_insecure_coding
+    "saved_skills": { "enabled": false, "max": 30 },
     // tell the model what is around the bot with every request; see src/agent/situation.js. sight_only limits it to
     // what is in line of sight, max_chars is its length limit
     "situation": { "enabled": false, "sight_only": true, "max_chars": 1600 },

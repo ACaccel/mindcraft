@@ -187,6 +187,11 @@
         "description": "Keeps the goal and its steps in bots/<name>/intent.json, apart from the conversation. {\"enabled\": true or false}.",
         "default": { "enabled": false }
     },
+    "saved_skills": {
+        "type": "object",
+        "description": "Lets the bot keep code that worked as a named skill and run it again, in bots/<name>/skills. {\"enabled\": true or false, \"max\": the most skills kept}.",
+        "default": { "enabled": false, "max": 30 }
+    },
     "situation": {
         "type": "object",
         "description": "Tells the model what is around the bot with every request. {\"enabled\": true or false, \"sight_only\": only what is in line of sight, \"max_chars\": length limit}.",

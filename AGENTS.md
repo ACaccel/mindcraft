@@ -69,6 +69,8 @@ count for the files you touched before and after.
   conversation (`intent.enabled`). A goal put aside for a side job is taken up again when the side job ends.
 - **Build**: blocks players placed, found from the kinds of block, with the ground under them. Skills break a
   block there only when it is asked for by position.
+- **Saved skill**: code of a `!newAction` that worked, kept by name in `bots/<name>/skills/` and run again with
+  `!runSkill` in the same sandbox (`saved_skills.enabled`).
 - **Mode**: an automatic behaviour that reacts to the game every tick, without the model.
 
 ## More
