@@ -38,7 +38,7 @@ count for the files you touched before and after.
 | `src/agent/agent.js` | The agent: `handleMessage` (the response loop), `takeTurn`, `runCommands` |
 | `src/agent/history.js`, `src/agent/memory/` | Conversation window, compaction, facts, archive search |
 | `src/agent/proactive.js` | Game events that prompt the model, and their rate limits |
-| `src/agent/self_prompter.js` | The goal loop |
+| `src/agent/self_prompter.js`, `intent.js` | The goal loop; the goal's steps and progress, kept outside the conversation |
 | `src/agent/commands/` | Commands the model can use: `actions.js`, `queries.js` |
 | `src/agent/library/skills.js`, `built.js` | What the commands do in the game; where builds are, which moving and filling leave standing |
 | `src/agent/modes.js`, `reflexes.js`, `combat.js` | Behaviour that runs without the model |
@@ -59,6 +59,8 @@ count for the files you touched before and after.
 - **Chain**: several command blocks in one response, run in order until one fails.
 - **Event**: something in the game that prompts the model without anyone speaking, sent as an `(EVENT)` message.
 - **Goal**: a self-prompting loop. A goal the bot starts on an idle event has a budget and ends on its own.
+- **Intent**: the goal with its steps and their progress, kept in `bots/<name>/intent.json` apart from the
+  conversation (`intent.enabled`). A goal put aside for a side job is taken up again when the side job ends.
 - **Build**: blocks players placed, found from the kinds of block, with the ground under them. Skills break a
   block there only when it is asked for by position.
 - **Mode**: an automatic behaviour that reacts to the game every tick, without the model.

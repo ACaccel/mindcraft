@@ -62,6 +62,8 @@ const settings = {
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
     // prompt the bot on game events too. preset "off", "conservative" or "active"; overrides are documented in src/agent/proactive.js
     "proactive": { "preset": "conservative" },
+    // keep the goal and its steps in a file of their own, apart from the conversation
+    "intent": { "enabled": false },
     "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.
     "throttle_position_packets": true, // space movement packets at least 50 ms apart, for Paper servers that kick for sending them faster. Turn off when a server kicks with "Invalid move player packet received", as seen on a vanilla 26.4 server behind ViaProxy

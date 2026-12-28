@@ -54,6 +54,10 @@ proxy does not weaken them.
 
 - Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
   `./bot restart`.
+- Goals: with `intent` on in `settings.js`, a goal is kept with its steps in
+  `bots/<name>/intent.json`. The bot marks steps done, goes back to the step in
+  hand after a player spoke to it, and still knows the goal after a restart.
+  Delete the file to make it forget.
 - Work: `code_model` writes the code of `!newAction`, and `goal_model` takes the
   turns of a goal a player set. Both are Sonnet here while chat stays on
   Haiku: work needs the judgment, chat needs the speed. Leave them out to use

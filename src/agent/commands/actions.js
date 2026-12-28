@@ -382,20 +382,53 @@ export const actionsList = [
     },
     {
         name: '!goal',
-        description: 'Set a goal prompt to endlessly work towards with continuous self-prompting.',
+        description: 'Set a goal to work towards on your own, round after round, until you end it with endGoal. With no params, takes up again the goal that was stopped.',
         params: {
-            'prompt': { type: 'string', description: 'The goal prompt.' },
+            'prompt': { type: 'string', description: 'The goal: what is to be reached.', optional: true, default: '' },
+            'done_when': { type: 'string', description: 'What can be checked in the game to tell the goal is reached.', optional: true, default: '' },
+            'steps': { type: 'string', description: 'The steps to get there, in order, parted by semicolons. Each a piece of work you can check, not a single command.', optional: true, default: '' },
+            'aside': { type: 'boolean', description: 'true for a side job: the goal you are on is put aside and taken up again when this one ends. false drops it.', optional: true, default: false },
         },
-        perform: async function (agent, prompt) {
-            agent.self_prompter.start(prompt, agent.proactive?.activityBudget() ?? null);
+        perform: function (agent, prompt, done_when, steps, aside) {
+            const budget = agent.proactive?.activityBudget() ?? null;
+            const refused = agent.self_prompter.start(prompt, budget, { done_when, steps, aside, asked_by: budget ? '' : (agent.last_speaker ?? '') });
+            if (refused) return refused;
+            if (agent.intent?.current) return 'Goal set.\n' + agent.intent.render();
+        }
+    },
+    {
+        name: '!nextStep',
+        description: 'Mark the step of your goal that you are on as done, and go on to the next.',
+        params: {
+            'note': { type: 'string', description: 'In a few words, what came of the step: what later steps or a later you should know.', optional: true, default: '' },
+        },
+        perform: function (agent, note) {
+            if (!agent.intent) return 'Steps are not kept.';
+            return agent.intent.stepDone(note);
+        }
+    },
+    {
+        name: '!replan',
+        description: 'Replace the steps of your goal that are not done yet, when what you found no longer fits the plan. Steps that are done stay.',
+        params: {
+            'steps': { type: 'string', description: 'The new steps, in order, parted by semicolons.' },
+            'why': { type: 'string', description: 'In a few words, why the plan changed.', optional: true, default: '' },
+        },
+        perform: function (agent, steps, why) {
+            if (!agent.intent) return 'Steps are not kept.';
+            return agent.intent.replan(steps, why);
         }
     },
     {
         name: '!endGoal',
         description: 'Call when you have accomplished your goal. It will stop self-prompting and the current action. ',
         perform: async function (agent) {
-            agent.self_prompter.stop();
-            return 'Self-prompting stopped.';
+            await agent.self_prompter.stop();
+            const back = agent.intent?.finish();
+            if (!back) return 'Self-prompting stopped.';
+            // the goal that was put aside for this one is in hand again
+            agent.self_prompter.start(back.goal);
+            return `That goal is ended. You go back to the goal you put aside for it.\n${agent.intent.render()}`;
         }
     },
     {

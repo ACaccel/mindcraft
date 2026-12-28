@@ -59,6 +59,8 @@ const settings = {
     "show_command_syntax": "full", // "full", "shortened", or "none"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
 
+    // keep the goal and its steps in a file of their own, apart from the conversation
+    "intent": { "enabled": true },
     // prompt the bot on game events too, at a low rate; see src/agent/proactive.js
     "proactive": {
         "preset": "active",

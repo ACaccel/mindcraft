@@ -167,6 +167,11 @@
         "description": "Prompts the bot on game events too. {\"preset\": \"off\", \"conservative\" or \"active\"}, with optional overrides, see src/agent/proactive.js.",
         "default": { "preset": "conservative" }
     },
+    "intent": {
+        "type": "object",
+        "description": "Keeps the goal and its steps in bots/<name>/intent.json, apart from the conversation. {\"enabled\": true or false}.",
+        "default": { "enabled": false }
+    },
     "bot_view_distance": {
         "type": "number",
         "description": "Chunks around the bot that it asks the server for. The server's own view distance caps it. 0 for the default, 12.",

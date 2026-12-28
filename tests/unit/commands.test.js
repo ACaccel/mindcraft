@@ -296,7 +296,7 @@ test('goTo, locate and lookAt take any kind of target, and the commands they rep
 test('params have one name for one thing', () => {
     assert.deepEqual(buildCommand('messageBot', { recipient: '*', message: 'hi' }).args, ['*', 'hi', false]);
     assert.match(buildCommand('messageBot', { target: '*', message: 'hi' }).error, /no param 'target'.*recipient/);
-    assert.deepEqual(buildCommand('goal', { prompt: 'Get wood.' }).args, ['Get wood.']);
+    assert.deepEqual(buildCommand('goal', { prompt: 'Get wood.' }).args, ['Get wood.', '', '', false]);
     assert.deepEqual(buildCommand('getCraftingPlan', { item_name: 'hopper', num: 2 }).args, ['hopper', 2]);
     assert.deepEqual(buildCommand('tradeWithVillager', { villager: { entity_id: 5 }, index: 1, num: 3 }).args, [{ entity_id: 5 }, 1, 3]);
 });

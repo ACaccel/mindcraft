@@ -10,7 +10,7 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
 | MindServer | `src/mindcraft/` | Starts one process per agent and hosts the web page |
 | Agent | `src/agent/agent.js` | Takes **turns**: builds a prompt, asks the model, runs the commands of the response |
 | Memory | `src/agent/history.js`, `src/agent/memory/` | The **window**, and what **compaction** keeps: **facts**, a **summary**, the **archive** |
-| Events and goals | `src/agent/proactive.js`, `self_prompter.js` | Prompt the model when nobody spoke: game **events**, and the **goal** loop |
+| Events and goals | `src/agent/proactive.js`, `self_prompter.js`, `intent.js` | Prompt the model when nobody spoke: game **events**, and the **goal** loop with its kept **intent** |
 | Commands | `src/agent/commands/` | What the model can ask for; each calls a skill |
 | Skills | `src/agent/library/` | What happens in the game: moving, digging, placing, crafting, and the protection of **builds** |
 | Modes and reflexes | `src/agent/modes.js`, `reflexes.js` | Behaviour that runs every tick without the model |
@@ -46,5 +46,9 @@ output enters the window; the code is kept in `bots/<name>/action-code/`.
 - **Different models for different work.** Chat uses a fast model; storing memories, writing code and the turns
   of a goal a player set can each name a better one in the profile. Memory errors are permanent and run behind
   the conversation, and work needs judgment more than speed.
+- **Work in progress lives outside the conversation.** A goal, its steps and how far they are sit in a file of
+  their own and are shown with every request. The window is compacted and forgets, so a goal that lived only
+  there was lost half way through long work. Rejected: step templates for particular jobs, which cover only
+  the jobs written down.
 - **Upstream is read-only.** Changes go to the fork only; the push address of `origin` is disabled. The memory,
   turn and event layers have no counterpart upstream, so merging upstream changes to them is manual.

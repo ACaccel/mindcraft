@@ -16,12 +16,14 @@ export class SelfPrompter {
      * @param {string} prompt - the goal. Empty takes up the last one.
      * @param {{max_minutes: number, max_prompts: number} | null} budget - ends the goal when either runs out.
      */
-    start(prompt, budget = null) {
+    start(prompt, budget = null, details = {}) {
         console.log('Self-prompting started.');
+        const intent = this.agent.intent;
         if (!prompt) {
-            if (!this.prompt)
+            // no goal named: the one that was stopped is taken up where it is
+            prompt = intent?.current?.goal || this.prompt;
+            if (!prompt)
                 return 'No prompt specified. Ignoring request.';
-            prompt = this.prompt;
         }
         // a budgeted goal that rewords itself keeps its budget, or it could go on for ever. Once a player has said
         // something the new goal may be theirs, and has none
@@ -34,7 +36,30 @@ export class SelfPrompter {
         }
         this.state = ACTIVE;
         this.prompt = prompt;
+        if (intent) intent.begin({ goal: prompt, ...details, budgeted: !!this.budget });
         this.startLoop();
+    }
+
+    /** What the loop tells the model each round: the goal, and with a kept intent the step in hand. */
+    roundMessage() {
+        const intent = this.agent.intent;
+        if (!intent?.current)
+            return `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST end with a command block. Respond:`;
+        let msg = '';
+        if (intent.interrupted_by) {
+            // people say when they turn back to their work, and then do
+            msg += `${intent.interrupted_by} spoke to you while you were working. If what they said is not answered yet, answer it first, in a line. Then say in a few words that you are going back to your work, and go on where you were. `;
+            intent.interrupted_by = null;
+        }
+        const hand = intent.stepInHand();
+        msg += `You are working on your goal: '${this.prompt}'. `;
+        if (hand)
+            msg += `The step in hand is ${hand.index + 1}: ${hand.step.text}. Work on that step only. When it is done, use nextStep; when the plan no longer fits what you found, use replan. `;
+        else if (intent.current.steps.length > 0)
+            msg += `Every step is done. Check that the goal is reached${intent.current.done_when ? ` (${intent.current.done_when})` : ''}: end it with endGoal, or use replan if more is needed. `;
+        else
+            msg += `It has no steps yet. If it takes more than two or three actions, use replan to write its steps first. `;
+        return msg + 'Your next response MUST end with a command block. Respond:';
     }
 
     budgetSpent() {
@@ -46,6 +71,7 @@ export class SelfPrompter {
     async endOnBudget() {
         console.log('The time for this goal is up, stopping self-prompting.');
         this.state = STOPPED;
+        this.agent.intent?.finish();
         await this.agent.history.add('system', `The time you gave yourself for the goal '${this.prompt}' is up, and the goal has ended.`);
         await this.agent.history.save();
     }
@@ -90,8 +116,8 @@ export class SelfPrompter {
                 await this.endOnBudget();
                 break;
             }
-            const msg = `You are self-prompting with the goal: '${this.prompt}'. Your next response MUST end with a command block. Respond:`;
-            
+            const msg = this.roundMessage();
+
             const prompts_before = this.agent.prompts_started;
             const max_responses = this.budget ? this.budget.max_prompts - this.budget_prompts : -1;
             let used_command = await this.agent.handleMessage('system', msg, max_responses);

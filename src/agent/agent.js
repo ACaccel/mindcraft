@@ -11,6 +11,7 @@ import { installReflexes } from './reflexes.js';
 import { containsLegacyCommand, parseLegacyCommand, parseCommandBlocks, maxChainedCommands, formatCommand, commandExists, executeCommand, executeCommandChecked, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
+import { IntentStore } from './intent.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
@@ -75,6 +76,8 @@ export class Agent {
         this.history = new History(this);
         this.coder = new Coder(this);
         this.self_prompter = new SelfPrompter(this);
+        this.intent = settings.intent?.enabled ? new IntentStore(this) : null;
+        if (this.intent && load_mem) this.intent.load();
         await this.prompter.initExamples();
 
         let save_data = null;
@@ -83,6 +86,7 @@ export class Agent {
         }
         this.blocked_actions = settings.blocked_actions;
         blacklistCommands(this.blocked_actions);
+        if (!this.intent) blacklistCommands(['!nextStep', '!replan']); // they need the kept intent
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
@@ -231,7 +235,13 @@ export class Agent {
             if (init_message) {
                 this.history.add('system', init_message);
             }
-            await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state, save_data.self_prompt_budgeted);
+            // the kept intent is written the moment a goal changes, the memory only at the end of the turn: after
+            // a crash in between, the memory would bring back a goal that had ended or been replaced
+            const kept = this.intent?.had_file ? this.intent.current?.goal ?? null : undefined;
+            if (kept === undefined || kept === save_data.self_prompt)
+                await this.self_prompter.handleLoad(save_data.self_prompt, save_data.self_prompting_state, save_data.self_prompt_budgeted);
+            else if (kept !== null && !save_data.self_prompt_budgeted)
+                await this.self_prompter.handleLoad(kept, save_data.self_prompting_state);
         }
         if (save_data?.timers?.length) this.restoreTimers(save_data.timers);
         if (note) this.bot.modes.behavior_log += note + '\n';
@@ -313,6 +323,9 @@ export class Agent {
 
         // a player's "here" and "this" mean where they stand and what they look at, which the words do not carry
         if (!self_prompt && !from_other_bot) {
+            this.last_speaker = source;
+            // the goal goes on after this exchange, and its next round says so
+            if (this.intent && this.self_prompter.isActive()) this.intent.interrupted_by = source;
             const view = world.describePlayerView(this.bot, source);
             if (view) message += `\n(${view})`;
         }

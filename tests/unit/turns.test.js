@@ -288,3 +288,47 @@ agentTest('a command a player types does not wait for a turn', async () => {
         await first;
     }
 });
+
+// ---- a goal with kept steps
+
+agentTest('a goal keeps its steps, and goes back to the step in hand after a player speaks', async () => {
+    const { IntentStore } = await import('../../src/agent/intent.js');
+    agent.intent = new IntentStore(agent);
+    agent.self_prompter.cooldown = 10;
+    const rounds = [];
+    let asked_how = false;
+    const respond = (history) => {
+        const last = history[history.length - 1].content;
+        if (/steve: dig a tunnel/.test(last))
+            return 'On it. ' + block('goal', { prompt: 'a tunnel', done_when: 'it reaches y 30', steps: 'dig; light; tidy' });
+        if (/working on your goal/.test(last)) {
+            rounds.push(last);
+            if (/Every step is done/.test(last)) return block('endGoal');
+            if (/step in hand is 2/.test(last) && !asked_how) {
+                asked_how = true;
+                agent.handleMessage('steve', 'how is it going?');
+            }
+            if (/spoke to you while you were working/.test(last)) return 'Fine, two steps in. Back to it. ' + block('nextStep');
+            return block('nextStep', { note: 'ok' });
+        }
+        return ''; // a command's result needs no answer
+    };
+    for (let i = 0; i < 30; i++) agent.script.push(respond);
+    try {
+        await agent.handleMessage('steve', 'dig a tunnel');
+        for (let i = 0; i < 300 && (agent.self_prompter.isActive() || agent.self_prompter.loop_active); i++) await sleep(20);
+        assert.equal(agent.self_prompter.isActive(), false, 'the goal was ended');
+        assert.equal(agent.intent.current, null);
+        assert.match(rounds[0], /The step in hand is 1: dig\./);
+        const back = rounds.find(round => /steve spoke to you while you were working/.test(round));
+        assert.ok(back, 'the round after the player spoke says to answer and go back to work');
+        assert.match(back, /The step in hand is 3: tidy\./);
+        assert.equal(rounds.filter(round => /spoke to you/.test(round)).length, 1, 'said once');
+        assert.match(rounds[rounds.length - 1], /Every step is done.*it reaches y 30/);
+        assert.ok(agent.said.includes('Fine, two steps in. Back to it.'), agent.said.join(' | '));
+    } finally {
+        await agent.self_prompter.stop(false);
+        agent.intent = null;
+        agent.self_prompter.cooldown = 2000;
+    }
+});
