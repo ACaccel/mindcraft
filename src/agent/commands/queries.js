@@ -308,7 +308,7 @@ export const queryList = [
     },
     {
         name: '!remember',
-        description: 'Keep a lasting fact in your memory right away: who someone is, a place and its coordinates, a promise or standing instruction, work you are in the middle of. Use it when you are told to remember something, or learn something you must not lose. What you talk about is stored on its own later, so this is not needed for everything.',
+        description: 'Keep a lasting fact in your memory right away: who someone is, a place and its coordinates, a promise or standing instruction, work you are in the middle of, what you have come to think of a player or to like yourself. Use it when you are told to remember something, or learn something you must not lose. What you talk about is stored on its own later, so this is not needed for everything.',
         params: {
             'category': { type: 'string', description: `One of: ${FACT_CATEGORIES.join(', ')}.` },
             'subject': { type: 'string', description: 'Who or what the fact is about, like a player name or "base".' },

@@ -70,6 +70,9 @@ proxy does not weaken them.
   apart from the one that talks. It runs behind the conversation, so a slower
   and better model costs no waiting. Delete `facts.json` to make the bot
   forget what it knows; `!clearChat` only starts the conversation over.
+- Personality: two kinds of fact grow out of what happens in the world,
+  `impression` (what the bot thinks of a player) and `self` (what it likes,
+  dislikes or wants). It goes by them when it finds something to do on its own.
 - Game events: `proactive` in `settings.js` sets which events the bot reacts
   to and how often (`preset`: `off`, `conservative` or `active`, with the
   overrides listed in `src/agent/proactive.js`). It never prompts itself

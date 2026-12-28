@@ -94,6 +94,57 @@ test('over the limit, events go before other facts and the longest unchanged go 
     assert.deepEqual(facts.facts.map(fact => fact.category), ['place', 'player']);
 });
 
+test('what the agent thinks of players and of itself is added, updated and shown like other facts', () => {
+    const facts = factStore();
+    const view = facts.add({ category: 'impression', subject: 'steve', text: 'Shares food' }).id;
+    const wish = facts.add({ category: 'self', subject: 'hill', text: 'Wants a tower there' }).id;
+    const changed = facts.apply([
+        { op: 'add', category: 'place', subject: 'base', text: 'Here' },
+        { op: 'update', id: view, text: 'Shares food, is owed a favour' },
+    ]);
+    assert.deepEqual([changed.added, changed.updated, changed.ignored.length], [1, 1, 0]);
+    assert.equal(facts.render(true).replace(/\(f\d+\) /g, ''),
+        '[impression]\n- steve: Shares food, is owed a favour\n[self]\n- hill: Wants a tower there\n[place]\n- base: Here');
+    assert.ok(facts.render(true).includes(`(${wish}) hill`));
+});
+
+test('over the limit, events go first, then impressions, then self, then the rest', () => {
+    const facts = factStore(100000);
+    // the longer lasting a category is, the older its fact here, so age alone would give the opposite order
+    for (const category of ['player', 'self', 'impression', 'event'])
+        facts.add({ category, subject: category, text: 'x' });
+    facts.facts.forEach((fact, i) => fact.updated = 1000 + i);
+    facts.max_chars = 0;
+    assert.deepEqual(facts.trim().map(fact => fact.category), ['event', 'impression', 'self', 'player']);
+});
+
+test('a fact file from before impressions and self loads and is shown as it was', () => {
+    const file = `${dir}/earlier.json`;
+    writeFileSync(file, JSON.stringify({ next_id: 4, facts: [
+        { id: 'f1', category: 'player', subject: 'steve', text: 'Friendly', updated: 1 },
+        { id: 'f2', category: 'place', subject: 'base', text: 'Here', updated: 2 },
+        { id: 'f3', category: 'event', subject: 'storm', text: 'Lightning hit the barn', updated: 3 },
+    ] }));
+    const facts = new FactStore(file);
+    facts.load();
+    assert.equal(facts.render(), '[player]\n- steve: Friendly\n[place]\n- base: Here\n[event]\n- storm: Lightning hit the barn');
+});
+
+test('a fact of an unknown category in the file is kept, not shown, and evicted with the lasting ones', () => {
+    const file = `${dir}/unknown.json`;
+    writeFileSync(file, JSON.stringify({ next_id: 3, facts: [
+        { id: 'f1', category: 'weather', subject: 'sky', text: 'Rain', updated: 1 },
+        { id: 'f2', category: 'self', subject: 'river', text: 'Likes it', updated: 2 },
+    ] }));
+    const facts = new FactStore(file);
+    facts.load();
+    assert.equal(facts.render(), '[self]\n- river: Likes it');
+    facts.save();
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).facts.length, 2);
+    facts.max_chars = 0;
+    assert.deepEqual(facts.trim().map(fact => fact.id), ['f2', 'f1']);
+});
+
 test('facts are shown by category, with ids only for the model that changes them', () => {
     const facts = factStore();
     const id = facts.add({ category: 'player', subject: 'steve', text: 'Likes to build' }).id;

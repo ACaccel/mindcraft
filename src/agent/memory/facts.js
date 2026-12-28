@@ -1,7 +1,12 @@
 import { writeFileSync, readFileSync, existsSync } from 'fs';
 
-// What a fact is about. Events go first when the store is over its limit: they age, the others stay true.
-export const FACT_CATEGORIES = ['player', 'place', 'agreement', 'task', 'event'];
+// What a fact is about, in the order the model is shown them. 'impression' is what the agent has come to think of a
+// player, 'self' what it has come to like, dislike or want.
+export const FACT_CATEGORIES = ['player', 'impression', 'self', 'place', 'agreement', 'task', 'event'];
+
+// Which go first when the store is over its limit, one category after the other. Events age, and views form again
+// from what happens next; what is in the categories not named here stays true and goes last.
+const EVICTED_FIRST = ['event', 'impression', 'self'];
 
 const clean = (value) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 
@@ -104,16 +109,16 @@ export class FactStore {
     }
 
     /**
-     * Brings the facts back under the limit when the model did not: the ones that went longest without a change
-     * go, events before the rest.
+     * Brings the facts back under the limit when the model did not: events go first, then impressions, then what
+     * the agent holds about itself, then the rest; within each, the ones that went longest without a change.
      * @returns {Object[]} the facts that were deleted.
      */
     trim() {
         const deleted = [];
         const oldest = (facts) => facts.reduce((a, b) => b.updated < a.updated ? b : a);
         while (this.chars > this.max_chars && this.facts.length > 0) {
-            const events = this.facts.filter(fact => fact.category === 'event');
-            const fact = oldest(events.length > 0 ? events : this.facts);
+            const category = EVICTED_FIRST.find(category => this.facts.some(fact => fact.category === category));
+            const fact = oldest(category ? this.facts.filter(fact => fact.category === category) : this.facts);
             this.facts.splice(this.facts.indexOf(fact), 1);
             deleted.push(fact);
         }
