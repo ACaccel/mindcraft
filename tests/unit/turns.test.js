@@ -71,10 +71,10 @@ function makeAgent() {
 
     const agent = new Agent();
     Object.assign(agent, {
-        name: 'unit_test_turns', bot, shut_up: false, said: [], script: [], asked: [],
+        name: 'unit_test_turns', bot, shut_up: false, said: [], script: [], asked: [], asked_options: [],
         bot_messages: [], bot_interrupts: [], prompting: 0, prompts_started: 0, prompts_finished: 0,
         turns: Promise.resolve(), messages_added: 0, answered_message: 0,
-        player_inputs: 0, player_messages: [], player_message_timer: null, timers: [],
+        player_inputs: 0, player_messages: [], player_message_timer: null, timers: [], exchanges: 0, work_changes: 0,
     });
     agent.cleanKill = () => {};
     agent.openChat = (message) => { if (message) agent.said.push(message); };
@@ -87,8 +87,9 @@ function makeAgent() {
     };
     agent.prompter = {
         getInitModes: () => null,
-        async promptConvo(history) {
+        async promptConvo(history, options = {}) {
             agent.asked.push(history);
+            agent.asked_options.push(options);
             const next = agent.script.shift();
             return typeof next === 'function' ? await next(history) : next ?? '';
         },
@@ -114,6 +115,8 @@ function agentTest(name, run) {
         agent.history.turns.length = 0;
         agent.said.length = 0;
         agent.asked.length = 0;
+        agent.asked_options.length = 0;
+        agent.said_lately = [];
         agent.script.length = 0;
         agent.bot.eaten.length = 0;
         agent.bot.eating_ms = 0;
@@ -240,6 +243,54 @@ agentTest('a player speaking while the commands run stops the rest', async () =>
     assert.equal(agent.bot.eaten.length, 1);
     assert.match(system().at(-1), /Not run: \[2\/3\] consume, \[3\/3\] consume, because a player spoke in the meantime/);
     assert.ok(agent.said.includes('Hi alex.'), 'the player was answered while the first command ran');
+});
+
+agentTest('with chat kept apart from work, a player who only wants a word does not stop the rest', async () => {
+    setSettings({ ...base_settings, talk_while_working: true });
+    agent.bot.eating_ms = 300;
+    agent.script.push(eat('apple') + eat('apple') + eat('apple'), 'Hi alex.', 'Done.');
+    const eating = agent.handleMessage('steve', 'eat three');
+    await sleep(100);
+    await agent.handleMessage('alex', 'hello there');
+    await eating;
+    assert.equal(agent.bot.eaten.length, 3);
+    assert.ok(agent.said.includes('Hi alex.'));
+    const to_alex = agent.history.turns.find(turn => /alex: hello there/.test(turn.content)).content;
+    assert.match(to_alex, /You are in the middle of the action consume\. Answering does not stop it/);
+    assert.deepEqual(agent.asked_options.map(options => !!options.talk), [false, true, false], 'the answer to alex was a talk turn');
+});
+
+agentTest('but a player whose answer changes the work does', async () => {
+    setSettings({ ...base_settings, talk_while_working: true });
+    agent.bot.eating_ms = 300;
+    agent.script.push(eat('apple') + eat('apple') + eat('apple'), 'Stopping. ' + block('stop'), '', 'Ok.');
+    const eating = agent.handleMessage('steve', 'eat three');
+    await sleep(100);
+    await agent.handleMessage('alex', 'stop that');
+    await eating;
+    assert.ok(agent.bot.eaten.length < 3, `ate ${agent.bot.eaten.length}`);
+});
+
+agentTest('and so does a command a player types', async () => {
+    setSettings({ ...base_settings, talk_while_working: true });
+    agent.bot.eating_ms = 300;
+    agent.script.push(eat('apple') + eat('apple') + eat('apple'), 'Ok.');
+    const changes = agent.work_changes;
+    const eating = agent.handleMessage('steve', 'eat three');
+    await sleep(100);
+    await agent.handleMessage('alex', '!stop');
+    await eating;
+    assert.ok(agent.bot.eaten.length < 3, `ate ${agent.bot.eaten.length}`);
+    assert.ok(agent.work_changes > changes, 'the typed command did not count as a change of work');
+});
+
+agentTest('the same thing is not said twice in a row', async () => {
+    setSettings({ ...base_settings, talk_while_working: true });
+    agent.script.push('Sorry, I will stop now and wait for you.', 'Sorry, I will stop now, and wait for you!', 'Something else entirely.');
+    await agent.handleMessage('steve', 'one');
+    await agent.handleMessage('steve', 'two');
+    await agent.handleMessage('steve', 'three');
+    assert.deepEqual(agent.said, ['Sorry, I will stop now and wait for you.', 'Something else entirely.']);
 });
 
 // ---- turns in order

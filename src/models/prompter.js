@@ -235,7 +235,11 @@ export class Prompter {
      * Asks the model for the agent's next turn. One at a time: the agent takes its turns in order (Agent.takeTurn),
      * so a response is never thrown away for a message that came in while it was written.
      */
-    async promptConvo(messages) {
+    /**
+     * @param {{talk?: boolean}} options - talk: an answer to a player given in the middle of work, which is for
+     *     the model that chats also while a goal is on.
+     */
+    async promptConvo(messages, options = {}) {
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
 
@@ -244,7 +248,7 @@ export class Prompter {
             this.last_system_prompt = prompt.replaceAll(CACHE_BREAK, '\n'); // kept for the MindServer page
             // a goal the agent set itself when idle has a budget, and stays with the chat model
             const prompter = this.agent.self_prompter;
-            const model = prompter?.isActive?.() && !prompter.budget ? this.goal_model : this.chat_model;
+            const model = !options.talk && prompter?.isActive?.() && !prompter.budget ? this.goal_model : this.chat_model;
             prompt = this.promptFor(model, prompt);
             let generation;
 

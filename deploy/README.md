@@ -54,6 +54,10 @@ proxy does not weaken them.
 
 - Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
   `./bot restart`.
+- Talking while working: with `talk_while_working` on, a player who speaks
+  while the bot works is answered by the chat model, and the work goes on
+  unless the answer starts, stops or replaces it. Nearly the same line is not
+  said twice within a minute.
 - Goals: with `intent` on in `settings.js`, a goal is kept with its steps in
   `bots/<name>/intent.json`. The bot marks steps done, goes back to the step in
   hand after a player spoke to it, and still knows the goal after a restart.

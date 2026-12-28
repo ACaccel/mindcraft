@@ -24,7 +24,9 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
 2. The prompter fills the profile's prompt: commands, facts, summary, recalled archive passages, the bot's state,
    then the window. A player's message carries where the player stands and what they look at.
 3. The model's response is sent to chat, and its command blocks run in order until one fails or a player speaks.
-4. Each command's result is added to the window as a system message, and the next turn follows.
+4. Each command's result is added to the window as a system message, and the next turn follows. A player who
+   speaks meanwhile gets a talk turn of their own; the commands still to run are dropped only if that turn
+   started, stopped or replaced work.
 5. When the window is full, compaction moves the oldest turns to the archive behind the conversation, and the
    memory model rewrites the summary and updates facts.
 

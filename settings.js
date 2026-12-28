@@ -62,6 +62,8 @@ const settings = {
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
     // prompt the bot on game events too. preset "off", "conservative" or "active"; overrides are documented in src/agent/proactive.js
     "proactive": { "preset": "conservative" },
+    // answer players in the middle of work without dropping the work, and do not say the same thing twice in a row
+    "talk_while_working": false,
     // keep the goal and its steps in a file of their own, apart from the conversation
     "intent": { "enabled": false },
     // tell the model what is around the bot with every request; see src/agent/situation.js. sight_only limits it to

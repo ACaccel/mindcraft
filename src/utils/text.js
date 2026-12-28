@@ -1,6 +1,27 @@
 // Splits a prompt into the part that is the same for every request and the part that changes with the game.
 // Profiles write it as $CACHE_BREAK. A model that can cache the first part gets this marker in its place, and
 // every other model gets the prompt without it.
+/**
+ * Whether two things said are nearly the same words, as when the same apology is given twice: one holds the
+ * other, or most of their pairs of neighbouring characters are shared.
+ */
+export function nearlySame(a, b) {
+    const plain = (text) => text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+    a = plain(a);
+    b = plain(b);
+    if (a.length < 6 || b.length < 6) return a === b;
+    if (a.includes(b) || b.includes(a)) return Math.min(a.length, b.length) / Math.max(a.length, b.length) > 0.6;
+    const pairs = (text) => {
+        const set = new Set();
+        for (let i = 0; i < text.length - 1; i++) set.add(text.substring(i, i + 2));
+        return set;
+    };
+    const pa = pairs(a), pb = pairs(b);
+    let shared = 0;
+    for (const pair of pa) if (pb.has(pair)) shared++;
+    return shared / (pa.size + pb.size - shared) >= 0.7;
+}
+
 export const CACHE_BREAK = '\n<<<cache-break>>>\n';
 
 export function stringifyTurns(turns) {

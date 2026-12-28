@@ -167,6 +167,11 @@
         "description": "Prompts the bot on game events too. {\"preset\": \"off\", \"conservative\" or \"active\"}, with optional overrides, see src/agent/proactive.js.",
         "default": { "preset": "conservative" }
     },
+    "talk_while_working": {
+        "type": "boolean",
+        "description": "A player who speaks while the bot works is answered by the chat model without the work being dropped, unless the answer changes the work. Also keeps the bot from saying nearly the same thing twice within a minute.",
+        "default": false
+    },
     "intent": {
         "type": "object",
         "description": "Keeps the goal and its steps in bots/<name>/intent.json, apart from the conversation. {\"enabled\": true or false}.",

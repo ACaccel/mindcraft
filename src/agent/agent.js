@@ -15,6 +15,7 @@ import { IntentStore } from './intent.js';
 import { Situation } from './situation.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
+import { nearlySame } from '../utils/text.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { speak } from './speak.js';
@@ -47,6 +48,8 @@ export class Agent {
         this.player_inputs = 0;
         // what players said within settings.listen_cooldown of each other, waiting to be answered together
         this.player_messages = [];
+        this.exchanges = 0; // answers to players that are under way
+        this.work_changes = 0; // how often an answer to a player started, stopped or replaced work
         this.player_message_timer = null;
         // timers the agent set for itself with !setTimer: {seconds, message, at, handle}. Saved with the memory
         this.timers = [];
@@ -279,6 +282,40 @@ export class Agent {
     }
 
     async handleMessage(source, message, max_responses=null) {
+        const from_player = source !== 'system' && source !== this.name && !serverProxy.isOtherAgent(source);
+        if (!from_player) return await this.respondTo(source, message, max_responses);
+        this.exchanges++;
+        try {
+            return await this.respondTo(source, message, max_responses);
+        } finally {
+            this.exchanges--;
+        }
+    }
+
+    /**
+     * What the agent has in hand that an answer to a player should not end by accident: a running action that is
+     * not a reflex, or the step of its goal. Null when it is free.
+     */
+    inHand() {
+        const label = this.actions.executing ? this.actions.currentActionLabel || '' : '';
+        const action = label && !label.startsWith('mode:') ? label.replace(/^action:/, '') : '';
+        const goal = this.self_prompter.isActive() ? this.self_prompter.prompt : '';
+        if (!action && !goal) return null;
+        const step = goal ? this.intent?.stepInHand()?.step.text : '';
+        return [action && `the action ${action}`, goal && `your goal '${goal}'${step ? `, at the step: ${step}` : ''}`].filter(Boolean).join(', for ');
+    }
+
+    /** Waits until the players who spoke have their answers. @returns {Promise<boolean>} false if that took too long. */
+    async playersAnswered(own = 0, timeout = 60000) {
+        const start = Date.now();
+        while (this.exchanges > own || this.player_messages.length > 0) {
+            if (Date.now() - start > timeout) return false;
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        return true;
+    }
+
+    async respondTo(source, message, max_responses=null) {
         if (!source || !message) {
             console.warn('Received empty message from', source);
             return false;
@@ -313,6 +350,7 @@ export class Agent {
         console.log('received message from', source, ':', message);
 
         const checkInterrupt = () => this.self_prompter.shouldInterrupt(self_prompt) || this.shut_up;
+        let in_hand = null;
         
         let behavior_log = this.bot.modes.flushBehaviorLog().trim();
         if (behavior_log.length > 0) {
@@ -331,6 +369,11 @@ export class Agent {
             if (this.intent && this.self_prompter.isActive()) this.intent.interrupted_by = source;
             const view = world.describePlayerView(this.bot, source);
             if (view) message += `\n(${view})`;
+            // people answer while they work and go on working. Without being told, the model takes any message
+            // for a reason to stop and start over
+            in_hand = settings.talk_while_working ? this.inHand() : null;
+            if (in_hand)
+                message += `\n(You are in the middle of ${in_hand}. Answering does not stop it. Answer in words. Use a command only if what they said changes what you should be doing: stop, goal for new work (one line, its steps are planned afterwards; aside true if it is a side job), endGoal, or a command that looks something up. Do not start again what is already running.)`;
         }
 
         // Handle other user messages
@@ -344,7 +387,7 @@ export class Agent {
             if (checkInterrupt()) break;
             // a message that came in while another turn was being written was in front of the turn after that one,
             // which answered it: asking again would get the answer twice
-            const turn = await this.takeTurn(() => i === 0 && this.answered_message >= message_number);
+            const turn = await this.takeTurn(() => i === 0 && this.answered_message >= message_number, { talk: !!in_hand });
             if (turn === null) break;
             let res = turn.response;
 
@@ -373,7 +416,7 @@ export class Agent {
 
                 if (checkInterrupt()) break;
 
-                const ran = await this.runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs: turn.player_inputs });
+                const ran = await this.runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs: turn.player_inputs, from_player: !self_prompt && !from_other_bot });
                 used_command = true;
 
                 if (ran.report)
@@ -403,7 +446,7 @@ export class Agent {
      * @returns {Promise<{response: string, player_inputs: number} | null>} null if it was not needed. player_inputs
      *   is how often players had spoken when the model was asked, to tell later whether one spoke since.
      */
-    takeTurn(answered = () => false) {
+    takeTurn(answered = () => false, options = {}) {
         const turn = this.turns.then(async () => {
             if (answered()) return null;
             this.flushBotMessages();
@@ -413,7 +456,7 @@ export class Agent {
             this.prompting++;
             const prompt_number = ++this.prompts_started;
             try {
-                const response = await this.prompter.promptConvo(history);
+                const response = await this.prompter.promptConvo(history, options);
                 this.prompts_finished = Math.max(this.prompts_finished, prompt_number);
                 return { response, player_inputs };
             } finally {
@@ -436,7 +479,8 @@ export class Agent {
      *   as it is, several numbered, with the ones that were not run and why. ended when the commands were
      *   interrupted, and whatever interrupted them goes on from here.
      */
-    async runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs }) {
+    async runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs, from_player = false }) {
+        let work_changes = this.work_changes;
         const max = maxChainedCommands();
         const label = (i) => `[${i + 1}/${commands.length}] ${commands[i].commandName ? commands[i].commandName.substring(1) : 'unreadable command'}`;
         const outputs = [];
@@ -456,8 +500,14 @@ export class Agent {
                 break;
             }
             if (i > 0 && (this.player_inputs !== player_inputs || this.player_messages.length > 0)) {
-                stopped = 'a player spoke in the meantime';
-                break;
+                // the rest still holds if the player only wanted a word: it is dropped when their answer
+                // started, stopped or replaced work, or when chat is not kept apart from work
+                const answered = settings.talk_while_working && await this.playersAnswered(from_player ? 1 : 0);
+                if (!answered || this.work_changes !== work_changes) {
+                    stopped = answered ? 'a player spoke in the meantime and what you are doing changed' : 'a player spoke in the meantime';
+                    break;
+                }
+                player_inputs = this.player_inputs;
             }
             if (i > 0 && checkInterrupt()) {
                 ended = true;
@@ -467,6 +517,10 @@ export class Agent {
             // got out of hand. Commands that are done at once, like equipping an item, would look like one
             if (i > 0) await new Promise(resolve => setTimeout(resolve, 50));
 
+            if (from_player && (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))) {
+                this.work_changes++;
+                work_changes = this.work_changes; // its own commands are not what stops this response
+            }
             this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command.commandName));
             this.routeResponse(source, i === 0 ? pre_message : '', command);
 
@@ -511,6 +565,9 @@ export class Agent {
         // the model does not see a command someone else runs on it. It is told with its next prompt, in the recent
         // behaviors log, or it would not know why it is standing still or has stopped talking
         this.bot.modes.behavior_log += `${source} ran the command ${formatCommand(command)} on you.\n`;
+        // a chain of commands that is running must not go on over what the player just ordered
+        if (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))
+            this.work_changes++;
         if (command.commandName === '!newAction') {
             // the model only sees this one of the commands a player gives, since it writes the code from it
             await this.history.add(source, message ?? command.params.prompt);
@@ -535,6 +592,13 @@ export class Agent {
         else if (command && settings.show_command_syntax === 'shortened')
             command_text = `*used ${command.commandName.substring(1)}*`;
 
+        // the same thing said again within a minute, as an apology given after each command, is said once
+        if (message && settings.talk_while_working) {
+            const now = Date.now();
+            this.said_lately = (this.said_lately ?? []).filter(said => now - said.at < 60000);
+            if (this.said_lately.some(said => nearlySame(said.text, message))) message = '';
+            else this.said_lately.push({ at: now, text: message });
+        }
         if (message || command_text)
             this.openChat(message, command_text);
     }

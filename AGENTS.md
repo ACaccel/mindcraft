@@ -60,6 +60,8 @@ count for the files you touched before and after.
 - **Cache break**: `$CACHE_BREAK` in a prompt. What precedes it must be the same for every request.
 - **Chain**: several command blocks in one response, run in order until one fails.
 - **Event**: something in the game that prompts the model without anyone speaking, sent as an `(EVENT)` message.
+- **Talk turn**: a turn that answers a player while an action or a goal is in hand (`talk_while_working`). It goes
+  to the chat model and does not end the work unless its commands change it.
 - **Goal**: a self-prompting loop. A goal the bot starts on an idle event has a budget and ends on its own.
 - **Intent**: the goal with its steps and their progress, kept in `bots/<name>/intent.json` apart from the
   conversation (`intent.enabled`). A goal put aside for a side job is taken up again when the side job ends.

@@ -59,6 +59,8 @@ const settings = {
     "show_command_syntax": "full", // "full", "shortened", or "none"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
 
+    // answer players in the middle of work without dropping the work, and do not say the same thing twice in a row
+    "talk_while_working": true,
     // keep the goal and its steps in a file of their own, apart from the conversation
     "intent": { "enabled": true },
     // prompt the bot on game events too, at a low rate; see src/agent/proactive.js
