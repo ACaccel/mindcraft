@@ -12,7 +12,7 @@ from Claude through the Claude Code CLI, billed to the signed-in Claude plan.
 | `compose.yml`, `Dockerfile` | The bot container and the ViaProxy container |
 | `viaproxy/` | ViaProxy config |
 | `.env` | Claude token written by `bot login`, and the bot's server password |
-| `../bots/<name>/` | The bot's memory and history |
+| `../bots/<name>/` | The bot's memory: `memory.json` (conversation and recent summary), `facts.json` (lasting facts), `histories/` (every past conversation, searched when something comes up again) |
 
 ## How the bot gets in
 
@@ -34,6 +34,10 @@ sends `/login <password>` (`MC_JOIN_COMMAND` in `.env`).
 
 - Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
   `./bot restart`.
+- Memory: `memory_model` in `profile.json` is the model that stores memories,
+  apart from the one that talks. It runs behind the conversation, so a slower
+  and better model costs no waiting. Delete `facts.json` to make the bot
+  forget what it knows; `!clearChat` only starts the conversation over.
 - Mindcraft supports Minecraft up to 1.21.11. ViaProxy translates between
   that and the server's version, so a server upgrade needs a ViaProxy release
   that knows the new version (`docker compose pull viaproxy`).
