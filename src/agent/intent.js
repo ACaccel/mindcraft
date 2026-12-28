@@ -42,6 +42,7 @@ export class IntentStore {
         this.current = null;
         this.suspended = []; // goals put aside for a side job, the last put aside is taken up first
         this.interrupted_by = null; // the player who spoke while the goal was worked on, until the work goes on
+        this.waiting_for_players = false; // the goal was paused because every player was offline
         this.had_file = false; // whether a saved state was read, which then says what the goal is after a restart
         this.step_start = null; // the ledger mark and the inventory when the step in hand was taken up
         this.looked = false; // whether the world was looked at since the last step was done
@@ -101,6 +102,7 @@ export class IntentStore {
             const current = sound(saved?.current);
             this.current = current && !current.budgeted ? current : null;
             this.suspended = (Array.isArray(saved?.suspended) ? saved.suspended : []).map(sound).filter(Boolean);
+            this.waiting_for_players = saved?.waiting_for_players === true && !!this.current;
         } catch (error) {
             console.error(`Could not read ${this.path}, starting without a goal:`, error.message);
             this.current = null;
@@ -111,7 +113,7 @@ export class IntentStore {
     save() {
         try {
             mkdirSync(this.dir, { recursive: true });
-            writeFileSync(this.path, JSON.stringify({ current: this.current, suspended: this.suspended }, null, 4));
+            writeFileSync(this.path, JSON.stringify({ current: this.current, suspended: this.suspended, waiting_for_players: this.waiting_for_players }, null, 4));
         } catch (error) {
             console.error(`Could not save ${this.path}:`, error.message);
         }
@@ -123,6 +125,7 @@ export class IntentStore {
      *   aside: the goal in hand is put aside and taken up again when this one ends, instead of being dropped.
      */
     begin({ goal, asked_by = '', done_when = '', steps = '', budgeted = false, aside = false }) {
+        this.waiting_for_players = false;
         const parsed = parseSteps(steps);
         const same = this.current && this.current.goal === goal;
         if (same) {
@@ -196,6 +199,7 @@ export class IntentStore {
 
     /** Ends the goal in hand. @returns {object | null} the goal that was put aside for it, now in hand again. */
     finish() {
+        this.waiting_for_players = false;
         this.current = this.suspended.pop() ?? null;
         this.interrupted_by = null;
         this.step_start = null;
@@ -206,6 +210,7 @@ export class IntentStore {
 
     /** Drops everything, as when the conversation is cleared. */
     clear() {
+        this.waiting_for_players = false;
         this.current = null;
         this.suspended = [];
         this.interrupted_by = null;

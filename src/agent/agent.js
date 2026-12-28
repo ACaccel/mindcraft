@@ -13,6 +13,7 @@ import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { IntentStore } from './intent.js';
 import { Ledger } from './ledger.js';
+import { AloneWatch } from './alone.js';
 import { Situation } from './situation.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
@@ -164,6 +165,7 @@ export class Agent {
                 this._setupEventHandlers(save_data, init_message, note);
                 this.startEvents();
                 this.proactive = new Proactive(this);
+                this.alone = new AloneWatch(this);
               
                 await new Promise((resolve) => setTimeout(resolve, 10000));
 
@@ -751,6 +753,7 @@ export class Agent {
         await this.bot.modes.update();
         this.self_prompter.update(delta);
         this.proactive?.update(delta);
+        await this.alone?.update();
     }
 
     /**

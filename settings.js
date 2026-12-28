@@ -64,6 +64,9 @@ const settings = {
     "proactive": { "preset": "conservative" },
     // answer players in the middle of work without dropping the work, and do not say the same thing twice in a row
     "talk_while_working": false,
+    // pause a goal still worked on when no human player has been online for this many seconds, and take it up
+    // again when one is back. 0 never pauses
+    "pause_when_alone_secs": 0,
     // tell the model what its actions broke and placed, and have a goal with a condition looked at before it ends
     "verify_work": false,
     // keep the goal and its steps in a file of their own, apart from the conversation
