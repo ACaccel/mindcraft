@@ -79,6 +79,9 @@ proxy does not weaken them.
   if needed. A top half needs a block above or beside the spot.
 - Code docs: `relevant_docs_count` is `-1`, so generated code is written with
   the docs of every skill; they sit in the cached part of the prompt.
+- Pointing: each message from a player the bot can see carries the block the
+  player stands in and the block they look at, so "here" and "this" can be
+  told.
 - Vision: the bot sees only when it uses `!lookAt`, which takes one picture
   and has the model describe it. Everything else it knows comes from text
   commands such as `!scanBlocks`.

@@ -6,6 +6,7 @@ import { Prompter } from '../models/prompter.js';
 import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
 import { watchAggro, isHostile } from './library/mobs.js';
+import * as world from './library/world.js';
 import { installReflexes } from './reflexes.js';
 import { containsLegacyCommand, parseLegacyCommand, parseCommandBlocks, maxChainedCommands, formatCommand, commandExists, executeCommand, executeCommandChecked, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
@@ -308,6 +309,12 @@ export class Agent {
             }
             behavior_log = 'Recent behaviors log: \n' + behavior_log;
             await this.history.add('system', behavior_log);
+        }
+
+        // a player's "here" and "this" mean where they stand and what they look at, which the words do not carry
+        if (!self_prompt && !from_other_bot) {
+            const view = world.describePlayerView(this.bot, source);
+            if (view) message += `\n(${view})`;
         }
 
         // Handle other user messages

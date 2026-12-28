@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { scanBlocks } from '../../src/agent/library/world.js';
+import { Vec3 } from 'vec3';
+import { scanBlocks, describePlayerView } from '../../src/agent/library/world.js';
 
 // a bot whose world is described by a function from coordinates to a block name, state, or null for unloaded
 function fakeBot(blockAt) {
@@ -63,4 +64,20 @@ test('large regions get counts but no map, and huge ones are refused', () => {
     assert.match(large, /- stone: 32768/);
     assert.match(large, /No map, the region is too large/);
     assert.match(scanBlocks(bot, 0, 0, 0, 99, 99, 99), /too large to scan/);
+});
+
+test('a player is described by the block they stand in and what they look at', () => {
+    const seen = { name: 'cobblestone_stairs', position: new Vec3(-44, 45, -80) };
+    const bot = {
+        players: { Steve: { entity: { position: new Vec3(-43.226, 47.5, -77.879), yaw: 0, pitch: -0.5 } }, Away: {} },
+        blockAtEntityCursor: () => seen,
+    };
+    assert.equal(describePlayerView(bot, 'Steve'),
+        'Steve stands in block (-44, 47, -78) and looks north and down, at cobblestone_stairs (-44, 45, -80).');
+    bot.players.Steve.entity.yaw = Math.PI / 2;
+    bot.players.Steve.entity.pitch = 0;
+    bot.blockAtEntityCursor = () => null;
+    assert.equal(describePlayerView(bot, 'Steve'), 'Steve stands in block (-44, 47, -78) and looks west, at no block within 16 blocks.');
+    assert.equal(describePlayerView(bot, 'Away'), null, 'out of sight');
+    assert.equal(describePlayerView(bot, 'Nobody'), null);
 });

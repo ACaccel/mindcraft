@@ -285,6 +285,35 @@ export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
 }
 
 
+export function describePlayerView(bot, name) {
+    /**
+     * Says where a player stands and what they look at, so that "here" and "this" in what they say can be told.
+     * The block a player is in is the floor of their coordinates: x -43.2 is block -44, though their screen shows -43.2.
+     * @param {Bot} bot - The bot that sees the player.
+     * @param {string} name - The player's name.
+     * @returns {string|null} - One line, or null when the player is too far away to be seen.
+     * @example
+     * let view = world.describePlayerView(bot, 'Steve');
+     **/
+    const entity = bot.players?.[name]?.entity;
+    if (!entity?.position) return null;
+    const feet = entity.position.floored();
+    // yaw 0 is north and grows to the west; pitch is up when positive
+    const yaw = entity.yaw ?? 0, pitch = entity.pitch ?? 0;
+    const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
+    let way = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : (dz > 0 ? 'south' : 'north');
+    if (pitch > Math.PI / 3) way = 'up';
+    else if (pitch < -Math.PI / 3) way = 'down';
+    else if (pitch > Math.PI / 9) way += ' and up';
+    else if (pitch < -Math.PI / 9) way += ' and down';
+    let seen = null;
+    try {
+        seen = bot.blockAtEntityCursor?.(entity, 16) ?? null;
+    } catch (err) { /* chunks not loaded there */ }
+    const at = seen?.position ? `at ${seen.name} (${seen.position.x}, ${seen.position.y}, ${seen.position.z})` : 'at no block within 16 blocks';
+    return `${name} stands in block (${feet.x}, ${feet.y}, ${feet.z}) and looks ${way}, ${at}.`;
+}
+
 export function getNearbyPlayers(bot, maxDistance) {
     if (maxDistance == null) maxDistance = 16;
     let players = [];
