@@ -34,7 +34,8 @@ export async function waitFor(check, timeout = 3000, description = 'condition') 
 export async function connect(options = {}) {
     const host = options.host ?? settings.host;
     const port = options.port ?? settings.port;
-    setSettings({ ...settings, host, port });
+    // the platform is itself a build, so tests dig in it freely and the ones about builds turn this on
+    setSettings({ ...settings, host, port, protect_builds: false });
     const bot = initBot(options.name ?? 'skill_tester');
     watchAggro(bot);
     installReflexes(bot);

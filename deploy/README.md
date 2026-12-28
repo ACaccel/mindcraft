@@ -62,6 +62,14 @@ proxy does not weaken them.
   to and how often (`preset`: `off`, `conservative` or `active`, with the
   overrides listed in `src/agent/proactive.js`). It never prompts itself
   while no player is online.
+- Builds: with `protect_builds` on, moving, filling a box and digging down
+  never break what players built or the ground under it. Builds are found
+  from their blocks (planks, cobblestone, stairs, doors, chests and so on),
+  so nothing is marked out by hand. A way down that has to be dug is dug as
+  stairs. Clearing blocks by position (`!fillBlocks` with `air`) still works.
+- Vision: the bot sees only when it uses `!lookAt`, which takes one picture
+  and has the model describe it. Everything else it knows comes from text
+  commands such as `!scanBlocks`.
 - Mindcraft supports Minecraft up to 1.21.11. ViaProxy translates between
   that and the server's version, so a server upgrade needs a ViaProxy release
   that knows the new version (`docker compose pull viaproxy`).

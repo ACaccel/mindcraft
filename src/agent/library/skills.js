@@ -3,6 +3,9 @@ import * as world from "./world.js";
 import pf from 'mineflayer-pathfinder';
 import Vec3 from 'vec3';
 import settings from "../../../settings.js";
+import { builtAreas, isProtected, guardPathfinder } from "./built.js";
+
+guardPathfinder(pf);
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
@@ -306,6 +309,9 @@ export async function runCommand(bot, command) {
     return reply;
 }
 
+// what a placed block may take the place of
+const REPLACEABLE_BLOCKS = ['air', 'cave_air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
+
 export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     /**
      * Fill a box with one block type. With cheats this is a single /fill, otherwise every block is placed by hand from the bottom layer up. Use "air" to clear a box.
@@ -352,6 +358,9 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     let placed = 0;
     let already = 0;
     let failed = [];
+    // a fill adds blocks. What stands in the box is not broken to make room: a box drawn a little too wide
+    // would take out the stairs or the wall next to the hole it was meant to close
+    let kept = [];
     for (let y = min_y; y <= max_y; y++) {
         for (let x = min_x; x <= max_x; x++) {
             for (let z = min_z; z <= max_z; z++) {
@@ -359,6 +368,10 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
                 const existing = bot.blockAt(Vec3(x, y, z));
                 if (existing && existing.name === block_name) {
                     already++;
+                    continue;
+                }
+                if (existing && block_name !== 'air' && !REPLACEABLE_BLOCKS.includes(existing.name)) {
+                    kept.push(`${existing.name} (${x}, ${y}, ${z})`);
                     continue;
                 }
                 const success = await placeBlock(bot, blockType, x, y, z);
@@ -370,8 +383,9 @@ export async function fillBlocks(bot, blockType, x1, y1, z1, x2, y2, z2) {
     }
     log(bot, `Filled ${placed} of ${volume} blocks with ${block_name}.`
         + (already > 0 ? ` ${already} were already ${block_name}.` : '')
-        + (failed.length > 0 ? ` Failed at ${failed.length} positions: ${failed.slice(0, 20).join(' ')}` : ''));
-    return failed.length === 0;
+        + (failed.length > 0 ? ` Failed at ${failed.length} positions: ${failed.slice(0, 20).join(' ')}` : '')
+        + (kept.length > 0 ? ` Left ${kept.length} blocks that were already there as they are: ${kept.slice(0, 12).join(', ')}. A fill does not replace blocks; clear a block first with a fill of air if it has to go.` : ''));
+    return failed.length === 0 && kept.length === 0;
 }
 
 /** Opens a furnace, or says why not and returns null. (y1d) */
@@ -2179,6 +2193,7 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
     const plugged = new Set(); // where holes were plugged, so the plugs are not collected in turn
     let air_trips = 0, had_at_breath = 0, last_tried = null; // trips for air since something was last gained
     const left_for_death = new Set(); // blocks left alone because the bot died near them a short while ago
+    const left_in_builds = new Set(); // blocks left alone because they are part of a build, or of the ground it stands on
 
     // a block that can't be collected is tried once more, then skipped, so one bad block doesn't use up the whole request.
     // remembered across calls for 3 minutes so a re-issued request doesn't keep retrying the same unreachable block
@@ -2217,6 +2232,7 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
         if (isLiquid) return block.metadata === 0; // collect only source blocks
         if (plugged.has(block.position.toString())) return false;
         if (nearRecentDeath(bot, block.position)) { left_for_death.add(block.position.toString()); return false; }
+        if (isProtected(bot, block)) { left_in_builds.add(block.position.toString()); return false; }
         if (danger(block) > 0 && !plugItem(block.position)) return false;
         return movements.safeToBreak(block, true);
     };
@@ -2383,6 +2399,8 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
             if (gained() >= num) break;
             if (left_for_death.size > 0)
                 log(bot, `Left ${left_for_death.size} ${blockType} alone: you died or twice ran out of air near there a short while ago. Look somewhere else.`);
+            if (left_in_builds.size > 0)
+                log(bot, `Left ${left_in_builds.size} ${blockType} alone: they are in or right by something players built. Look further away from it. If a player asked for exactly those, clear them by position with fillBlocks and air.`);
             if (crop && unripe > 0)
                 log(bot, `No ${gained() === 0 ? '' : 'more '}ripe ${blockType} nearby: what is left is still growing, and was left to.`);
             else if (gained() === 0)
@@ -2869,8 +2887,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         log(bot, `${blockType} already at ${targetBlock.position}.`);
         return false;
     }
-    const empty_blocks = ['air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
-    if (!empty_blocks.includes(targetBlock.name)) {
+    if (!REPLACEABLE_BLOCKS.includes(targetBlock.name)) {
         log(bot, `${targetBlock.name} in the way at ${targetBlock.position}.`);
         const removed = await breakBlockAt(bot, x, y, z);
         if (!removed) {
@@ -2906,7 +2923,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
     for (let d of dirs) {
         const block = bot.blockAt(target_dest.plus(d));
         // not against a vine: a click on a cave vine picks its berries, and none of them holds a block up
-        if (!empty_blocks.includes(block.name) && !block.name.includes('vine')) {
+        if (!REPLACEABLE_BLOCKS.includes(block.name) && !block.name.includes('vine')) {
             buildOffBlock = block;
             faceVec = new Vec3(-d.x, -d.y, -d.z); // invert
             break;
@@ -2943,7 +2960,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
             const feet = bot.entity.position.floored();
             const under = bot.blockAt(target_dest.offset(0, -1, 0));
             const headroom = [2, 3].every(dy => bot.blockAt(feet.offset(0, dy, 0))?.boundingBox !== 'block');
-            if (feet.equals(target_dest) && headroom && under && !empty_blocks.includes(under.name)) {
+            if (feet.equals(target_dest) && headroom && under && !REPLACEABLE_BLOCKS.includes(under.name)) {
                 await bot.equip(block_item, 'hand');
                 await bot.lookAt(under.position.offset(0.5, 1, 0.5), true);
                 bot.setControlState('jump', true);
@@ -4120,7 +4137,20 @@ export async function goToGoal(bot, goal) {
         }
     }
 
+    // a way down that has to be dug goes by steps (one block over and down), never as a shaft under the feet:
+    // steps are a way players can walk too, and a shaft is a hole in the floor of wherever the bot stood
+    for (const movements of [nonDestructiveMovements, destructiveMovements]) {
+        const moveDown = movements.getMoveDown.bind(movements);
+        movements.getMoveDown = (node, neighbors) => {
+            // what is under the feet is only gone down through when that takes no digging: air, water, a ladder
+            const under = movements.getBlock(node, 0, -1, 0);
+            if (under && (under.safe || !under.physical)) moveDown(node, neighbors);
+        };
+    }
+
     let final_movements = destructiveMovements;
+    const built = builtAreas(bot);
+    const held_back_before = built.refused;
 
     const pathfind_timeout = 1000;
     // a full search takes a while. under water that is breath, so look only briefly there
@@ -4165,7 +4195,8 @@ export async function goToGoal(bot, goal) {
     else {
         const blocked = [...no_tool].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name]) => name);
         log(bot, `Path not found, but attempting to navigate anyway using destructive movements.` +
-            (blocked.length ? ` You have no tool that can mine ${blocked.join(', ')}, so no path digs through ${blocked.length > 1 ? 'them' : 'it'}.` : ''));
+            (blocked.length ? ` You have no tool that can mine ${blocked.join(', ')}, so no path digs through ${blocked.length > 1 ? 'them' : 'it'}.` : '') +
+            (built.refused > held_back_before ? ` Nothing is dug through what players built here or the ground under it: the way is by a door, stairs or a tunnel.` : ''));
     }
 
     const doorCheckInterval = startDoorInterval(bot);
@@ -4754,8 +4785,10 @@ function dryGroundToward(bot, x, z, radius = 40, max_up = 12) {
 
 async function digDownToward(bot, x, y, z, stop_above = 3) {
     /**
-     * Get down toward a place far below when no path to it can be found: a shaft dug one block at a time, each
-     * block looked at before it is opened. A block is only dug when nothing liquid touches it and what is under
+     * Get down toward a place far below when no path to it can be found: stairs dug one step at a time, each
+     * block looked at before it is opened. A step is one block over and one down with room to walk back up,
+     * toward the place while it is off to a side and round in a spiral once over it, so what is left behind is
+     * a way players can use. Where no step can be dug it falls back on a shaft. A block is only dug when nothing liquid touches it and what is under
      * it is ground, or a safe drop onto ground. Where the shaft can not go on (lava or water beside it, a cave
      * under it) it moves over one block, preferring columns that can go down immediately and never revisiting
      * columns at the same level. Ends stop_above blocks over the place, or where it can get no further.
@@ -4772,11 +4805,13 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     const horizSides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
     // may this cell be opened: nothing liquid against it, and a block the bot's tools can take in reasonable time
     const no_tool = new Set(); // what this step could not open for want of a tool
+    let in_build = false; // a block was left alone because it is part of a build
     const canOpen = (position) => {
         const block = bot.blockAt(position);
         if (!block || isLiquid(block)) return false;
         if (sides.some(side => isLiquid(bot.blockAt(position.plus(side))))) return false;
         if (block.boundingBox !== 'block') return true;
+        if (isProtected(bot, block)) { in_build = true; return false; }
         if (!block.diggable || block.hardness < 0 || block.hardness > 10) return false; // bedrock, obsidian in the way
         const types = held_types();
         if (!block.harvestTools || types.some(type => block.harvestTools[type])) return true;
@@ -4872,10 +4907,14 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     let visited = new Set(); // columns already visited at this y level
     let visited_y = null;
     let reason = 'reached the level of the goal';
+    const ring = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
+    let last_turn = null; // which way the last stair step went, an index into ring
+    let stair_steps = 0;
     while (!bot.interrupt_code) {
         const feet = bot.entity.position.floored();
         if (feet.y <= y + stop_above) break;
         no_tool.clear();
+        in_build = false;
         if (isLiquid(bot.blockAt(feet)) || isLiquid(bot.blockAt(feet.offset(0, 1, 0)))) {
             // in cave water or a flooded shaft, a shaft can not be dug. get out of the water first:
             // surface -> dry ground -> bank -> dig a dry alcove above the water surface
@@ -4912,6 +4951,37 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
             visited_y = feet.y;
         }
         visited.add(`${feet.x},${feet.z}`);
+        // a stair step: the cell beside the bot, the one over it and the one under it are opened, and the bot
+        // drops into the lowest. Three cells high is what it takes to jump back up the step
+        const toGoal = (turn) => Math.hypot(feet.x + ring[turn].x - x, feet.z + ring[turn].z - z);
+        const turns = (last_turn === null || Math.hypot(feet.x - x, feet.z - z) > 3)
+            ? [0, 1, 2, 3].sort((a, b) => toGoal(a) - toGoal(b))
+            : [1, 0, 3].map(turn => (last_turn + turn) % 4);
+        let stepped = false;
+        for (const turn of turns) {
+            if (bot.interrupt_code) break;
+            // not back the way it came: that takes out the step it stood on and leaves a shaft
+            if (last_turn !== null && turn === (last_turn + 2) % 4) continue;
+            const mid = feet.plus(ring[turn]);
+            const top = mid.offset(0, 1, 0), low = mid.offset(0, -1, 0);
+            if (!canOpen(top) || !canOpen(mid) || !canOpen(low) || dropUnder(low, 2) < 0) continue;
+            if (!await open(top) || !await open(mid) || !await open(low)) continue;
+            if (dropUnder(low, 2) < 0) continue; // what was opened showed something else
+            const y_before = bot.entity.position.y;
+            await moveInto(mid);
+            if (bot.entity.position.y <= y_before - 0.9) {
+                stepped = true;
+                last_turn = turn;
+                stair_steps++;
+                break;
+            }
+        }
+        if (stepped) {
+            sidesteps = 0;
+            visited.clear();
+            continue;
+        }
+        if (bot.interrupt_code) break;
         const under = feet.offset(0, -1, 0);
         // straight down: the block under the feet, when it and what is under it are safe (drop 2 from under = 3 total = 0 dmg)
         const maxUnderDrop = (sidesteps >= 6 && bot.health > 14) ? 3 : 2;
@@ -4935,6 +5005,11 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
                 }
             }
             if (bot.interrupt_code) break;
+        }
+        // held back by a build: say so, and do not wander through its rooms looking for a column to open
+        if (in_build) {
+            reason = 'this is in or under something players built, where nothing is dug; take its stairs or tunnel down, or start some blocks away from it';
+            break;
         }
         // not here: one block over, preferring a column that can go down right away, avoiding wet roofs and visited cells
         if (sidesteps >= 24) {
@@ -4973,7 +5048,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
     }
     if (bot.interrupt_code) reason = 'interrupted';
     const lower = Math.round(start_y - bot.entity.position.y);
-    log(bot, `Dug down ${lower} blocks to ${bot.entity.position.floored()} (${reason}).`);
+    log(bot, `${stair_steps > 0 ? 'Dug stairs down' : 'Dug down'} ${lower} blocks to ${bot.entity.position.floored()} (${reason}).`);
     console.log(`${bot.username}: dug down ${lower} blocks to ${bot.entity.position.floored()} toward (${x}, ${y}, ${z}): ${reason}`);
     return lower;
 }
@@ -5473,6 +5548,7 @@ function canDigBunker(bot) {
     const b1 = bot.blockAt(d1), b2 = bot.blockAt(d2);
     if (!b1 || !b2 || b1.boundingBox !== 'block' || b2.boundingBox !== 'block') return false;
     if (!b1.diggable || !b2.diggable || bot.digTime(b1) >= 1000 || bot.digTime(b2) >= 1000) return false;
+    if (isProtected(bot, b1) || isProtected(bot, b2)) return false; // not through somebody's floor
     // avoid falling blocks (sand/gravel) that would suffocate when capped or collapse walls
     if (/sand|gravel|concrete_powder/.test(b1.name) || /sand|gravel|concrete_powder/.test(b2.name)) return false;
     if (!solidAt(bot, d3)) return false;
@@ -6511,6 +6587,10 @@ export async function digDown(bot, distance = 10) {
     const inWater = () => [0, 1].some(dy => bot.blockAt(bot.entity.position.offset(0, dy, 0))?.name === 'water');
     if (inWater()) {
         log(bot, `Cannot dig down while standing in water, the shaft would flood. Move to dry ground first.`);
+        return false;
+    }
+    if (isProtected(bot, bot.blockAt(start_block_pos.offset(0, -1, 0)))) {
+        log(bot, `Not digging down here: this is part of something players built, or the ground under it. Take its stairs or tunnel down, or go some blocks away from it first.`);
         return false;
     }
     for (let i = 1; i <= distance; i++) {

@@ -147,6 +147,11 @@
         "description": "Whether to allow newAction command that let's LLM write/run code on host computer. Despite sandboxxing, it is potentially insecure.",
         "default": false
     },
+    "protect_builds": {
+        "type": "boolean",
+        "description": "Whether moving, filling and digging down leave what players built standing, and the ground under it. Builds are found from their blocks.",
+        "default": true
+    },
     "code_timeout_mins": {
         "type": "number",
         "description": "Number of minutes to allow code execution. -1 for no timeout",

@@ -23,6 +23,8 @@ deploy/bot test       # unit tests on the working copy
 ```
 
 With them: `npm install`, then `npm test`. `npm run test:agent` needs a Minecraft world, see `tests/README.md`.
+Changes to `src/agent/library/skills.js` need the in-world tests: a throwaway offline 1.21.6 server in Docker
+with `skill_tester` made operator is enough (`node tests/agent/run.js --only skills --host <server> --port 25565`).
 
 `npx eslint src tests` reports about 210 errors that predate this fork's work. Do not add to them: compare the
 count for the files you touched before and after.
@@ -38,6 +40,7 @@ count for the files you touched before and after.
 | `src/agent/proactive.js` | Game events that prompt the model, and their rate limits |
 | `src/agent/self_prompter.js` | The goal loop |
 | `src/agent/commands/` | Commands the model can use: `actions.js`, `queries.js` |
+| `src/agent/library/skills.js`, `built.js` | What the commands do in the game; where builds are, which moving and filling leave standing |
 | `src/agent/modes.js`, `reflexes.js`, `combat.js` | Behaviour that runs without the model |
 | `src/models/` | One file per model provider; `prompter.js` builds the prompts |
 | `profiles/defaults/` | Default prompts and examples; `deploy/profile.json` overrides them |
@@ -56,6 +59,8 @@ count for the files you touched before and after.
 - **Chain**: several command blocks in one response, run in order until one fails.
 - **Event**: something in the game that prompts the model without anyone speaking, sent as an `(EVENT)` message.
 - **Goal**: a self-prompting loop. A goal the bot starts on an idle event has a budget and ends on its own.
+- **Build**: blocks players placed, found from the kinds of block, with the ground under them. Skills break a
+  block there only when it is asked for by position.
 - **Mode**: an automatic behaviour that reacts to the game every tick, without the model.
 
 ## More

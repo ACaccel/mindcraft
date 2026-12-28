@@ -102,6 +102,7 @@ export async function startAgent(options) {
         base_profile: 'survival',
         blocked_actions: [],
         code_timeout_mins: -1,
+        protect_builds: false, // the platform is itself a build, and tests dig and collect on it
         log_all_prompts: false,
         language: 'en',
         show_command_syntax: 'full',

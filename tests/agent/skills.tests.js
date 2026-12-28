@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as skills from '../../src/agent/library/skills.js';
 import * as world from '../../src/agent/library/world.js';
 import { SITE_SIZE, sleep, waitFor } from './site.js';
+import agent_settings from '../../src/agent/settings.js';
 
 /**
  * Interrupts a running skill the way the agent does, again every 300 ms like ActionManager.stop,
@@ -144,6 +145,71 @@ export const tests = [
             assert.equal(await skills.fillBlocks(bot, 'cobblestone', a.x, a.y, a.z, b.x, b.y, b.z), true, bot.output);
             for (const [x, z] of [[3, 1], [3, 2], [4, 1], [4, 2]])
                 await expectBlock(x, 0, z, 'cobblestone');
+        }
+    },
+    {
+        name: 'fillBlocks by hand leaves a block that is already there',
+        run: async ({ bot, at, fill, teleport, expectBlock, block }) => {
+            await fill(3, 0, 1, 3, 0, 1, 'cobblestone_stairs');
+            await teleport(1, 0, 1);
+            const a = at(3, 0, 1);
+            const b = at(3, 0, 2);
+            assert.equal(await skills.fillBlocks(bot, 'cobblestone', a.x, a.y, a.z, b.x, b.y, b.z), false, bot.output);
+            await expectBlock(3, 0, 2, 'cobblestone');
+            assert.equal(block(3, 0, 1).name, 'cobblestone_stairs');
+            assert.match(bot.output, /Left 1 blocks that were already there/);
+        }
+    },
+    {
+        name: 'goToPosition digs steps to a place far below and can walk back up them, in survival',
+        run: async ({ bot, at, command, teleport, gamemode, give, block }) => {
+            // rock from far under the platform up to the top of the site, with the bot on it
+            const a = at(3, -18, 3), b = at(11, 7, 11);
+            await command(`/fill ${a.x} ${a.y} ${a.z} ${b.x} ${b.y} ${b.z} stone`);
+            try {
+                await teleport(7, 8, 7);
+                await gamemode('survival');
+                await give('iron_pickaxe');
+                const goal = at(7, -16, 7);
+                assert.equal(await skills.goToPosition(bot, goal.x, goal.y, goal.z, 2), true, bot.output);
+                assert.ok(bot.entity.position.y <= goal.y + 3, `only got down to y=${bot.entity.position.y}`);
+                for (let y = 7; y >= 4; y--)
+                    assert.equal(block(7, y, 7).name, 'stone', `a shaft was dug under where the bot stood: ${bot.output}`);
+                bot.output = '';
+                const top = at(7, 8, 7);
+                assert.equal(await skills.goToPosition(bot, top.x, top.y, top.z, 1), true, bot.output);
+                assert.match(bot.output, /breaks no blocks/, 'the way back up had to be dug');
+            } finally {
+                await command(`/fill ${a.x} ${a.y} ${a.z} ${b.x} ${at(0, -2, 0).y} ${b.z} air`);
+            }
+        }
+    },
+    {
+        name: 'the ground of a build is not dug down into or collected, in survival',
+        run: async ({ bot, at, fill, teleport, gamemode, give, block }) => {
+            await fill(4, 0, 4, 10, 2, 10, 'stone');
+            await fill(4, 3, 4, 10, 3, 10, 'oak_planks');
+            await teleport(7, 4, 7);
+            await gamemode('survival');
+            await give('iron_pickaxe');
+            agent_settings.protect_builds = true;
+            delete bot.built_areas;
+            try {
+                assert.equal(await skills.digDown(bot, 2), false);
+                assert.match(bot.output, /players built/);
+                assert.equal(block(7, 3, 7).name, 'oak_planks');
+                bot.output = '';
+                assert.equal(await skills.collectBlock(bot, 'stone', 1), false, bot.output);
+                assert.match(bot.output, /Left \d+ stone alone/);
+                const goal = at(7, 0, 7);
+                await skills.goToPosition(bot, goal.x, goal.y, goal.z, 0).catch(() => false);
+                for (let y = 0; y <= 2; y++)
+                    assert.equal(block(7, y, 7).name, 'stone', `dug into the ground of the build: ${bot.output}`);
+                assert.equal(block(7, 3, 7).name, 'oak_planks');
+            } finally {
+                agent_settings.protect_builds = false;
+                delete bot.built_areas;
+            }
         }
     },
     {
