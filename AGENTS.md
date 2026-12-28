@@ -39,6 +39,7 @@ count for the files you touched before and after.
 | `src/agent/history.js`, `src/agent/memory/` | Conversation window, compaction, facts, archive search |
 | `src/agent/proactive.js` | Game events that prompt the model, and their rate limits |
 | `src/agent/self_prompter.js`, `intent.js` | The goal loop; the goal's steps and progress, kept outside the conversation |
+| `src/agent/situation.js` | What the bot has around it, worked out for every request |
 | `src/agent/commands/` | Commands the model can use: `actions.js`, `queries.js` |
 | `src/agent/library/skills.js`, `built.js` | What the commands do in the game; where builds are, which moving and filling leave standing |
 | `src/agent/modes.js`, `reflexes.js`, `combat.js` | Behaviour that runs without the model |
@@ -55,6 +56,7 @@ count for the files you touched before and after.
 - **Fact**: a lasting memory entry, changed one at a time (`facts.json`).
 - **Summary**: the short account of recent events, rewritten at each compaction (`memory.json`).
 - **Archive**: every turn that left the window (`histories/`), searched by keyword for recall.
+- **Situation**: the program's account of the bot and what it sees around it, given with every request.
 - **Cache break**: `$CACHE_BREAK` in a prompt. What precedes it must be the same for every request.
 - **Chain**: several command blocks in one response, run in order until one fails.
 - **Event**: something in the game that prompts the model without anyone speaking, sent as an `(EVENT)` message.

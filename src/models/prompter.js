@@ -138,6 +138,11 @@ export class Prompter {
         prompt = prompt.replaceAll('$NAME', this.agent.name);
         prompt = prompt.replaceAll('$CACHE_BREAK', CACHE_BREAK);
 
+        if (prompt.includes('$SITUATION')) {
+            const situation = settings.situation?.enabled ? this.agent.situation?.render() ?? '' : '';
+            // as a function, so that a "$" in the text is not read as a replacement pattern
+            prompt = prompt.replaceAll('$SITUATION', () => situation);
+        }
         if (prompt.includes('$STATS')) {
             let stats = await getCommand('!stats').perform(this.agent) + '\n';
             stats += await getCommand('!entities').perform(this.agent) + '\n';

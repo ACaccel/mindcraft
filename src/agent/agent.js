@@ -12,6 +12,7 @@ import { containsLegacyCommand, parseLegacyCommand, parseCommandBlocks, maxChain
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { IntentStore } from './intent.js';
+import { Situation } from './situation.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
@@ -78,6 +79,7 @@ export class Agent {
         this.self_prompter = new SelfPrompter(this);
         this.intent = settings.intent?.enabled ? new IntentStore(this) : null;
         if (this.intent && load_mem) this.intent.load();
+        this.situation = new Situation(this);
         await this.prompter.initExamples();
 
         let save_data = null;
@@ -92,6 +94,7 @@ export class Agent {
         this.bot = initBot(this.name);
         watchAggro(this.bot);
         installReflexes(this.bot);
+        this.situation.attach(this.bot);
         
         // Connection Handler
         const onDisconnect = (event, reason) => {

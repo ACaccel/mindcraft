@@ -448,3 +448,16 @@ test('the conversation prompt carries the facts and what the archive has on the 
     const nothing = await prompter.replaceStrings('R:$RECALLED|', [{ role: 'user', content: 'steve: hello' }]);
     assert.equal(nothing, 'R:|');
 });
+
+test('the situation is put in the prompt only when it is turned on', async () => {
+    const { prompter, agent } = prompterWith({ model: { api: 'mock' } });
+    agent.situation = { render: () => 'You: at block (0, 64, 0), holding $& nothing.' };
+    try {
+        settings.situation = { enabled: true };
+        assert.equal(await prompter.replaceStrings('Now:\n$SITUATION\nEnd', []), 'Now:\nYou: at block (0, 64, 0), holding $& nothing.\nEnd');
+        settings.situation = { enabled: false };
+        assert.equal(await prompter.replaceStrings('Now:\n$SITUATION\nEnd', []), 'Now:\n\nEnd');
+    } finally {
+        delete settings.situation;
+    }
+});

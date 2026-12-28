@@ -87,6 +87,10 @@ proxy does not weaken them.
   if needed. A top half needs a block above or beside the spot.
 - Code docs: `relevant_docs_count` is `-1`, so generated code is written with
   the docs of every skill; they sit in the cached part of the prompt.
+- Situation: with `situation` on in `settings.js`, every request tells the
+  model where the bot is, the ground around it, who and what it can see, and
+  what happened in the last two minutes. With `sight_only` it holds only what is
+  in line of sight; `false` adds everything in range. `max_chars` limits it.
 - Pointing: each message from a player the bot can see carries the block the
   player stands in and the block they look at, so "here" and "this" can be
   told.

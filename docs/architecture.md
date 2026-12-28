@@ -11,6 +11,7 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
 | Agent | `src/agent/agent.js` | Takes **turns**: builds a prompt, asks the model, runs the commands of the response |
 | Memory | `src/agent/history.js`, `src/agent/memory/` | The **window**, and what **compaction** keeps: **facts**, a **summary**, the **archive** |
 | Events and goals | `src/agent/proactive.js`, `self_prompter.js`, `intent.js` | Prompt the model when nobody spoke: game **events**, and the **goal** loop with its kept **intent** |
+| Situation | `src/agent/situation.js` | The **situation**: the bot, the ground, players and mobs in sight, and what just happened |
 | Commands | `src/agent/commands/` | What the model can ask for; each calls a skill |
 | Skills | `src/agent/library/` | What happens in the game: moving, digging, placing, crafting, and the protection of **builds** |
 | Modes and reflexes | `src/agent/modes.js`, `reflexes.js` | Behaviour that runs every tick without the model |

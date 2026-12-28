@@ -69,6 +69,9 @@ const settings = {
         "max_per_hour": 12,
         "idle_after_secs": 600
     },
+    // tell the model what is around the bot with every request; see src/agent/situation.js. sight_only limits it to
+    // what is in line of sight, max_chars is its length limit
+    "situation": { "enabled": true, "sight_only": true, "max_chars": 1600 },
     "listen_cooldown": 1000, // ms to wait after a player's message before answering, so messages sent in a row are answered together. 0 to answer each at once
     "bot_view_distance": 8, // chunks around a bot that it asks the server for (the server's view-distance caps it). 0 for mineflayer's default, 12
     "spawn_timeout": 30, // num seconds allowed for the bot to spawn before throwing error. Increase when spawning takes a while.

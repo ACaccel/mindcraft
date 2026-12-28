@@ -6,6 +6,7 @@ import * as skills from '../../src/agent/library/skills.js';
 import * as world from '../../src/agent/library/world.js';
 import { SITE_SIZE, sleep, waitFor } from './site.js';
 import agent_settings from '../../src/agent/settings.js';
+import { Situation } from '../../src/agent/situation.js';
 
 /**
  * Interrupts a running skill the way the agent does, again every 300 ms like ActionManager.stop,
@@ -267,6 +268,38 @@ export const tests = [
             } finally {
                 agent_settings.protect_builds = false;
                 delete bot.built_areas;
+            }
+        }
+    },
+    {
+        name: 'the situation tells what is in sight in a real world, and leaves out what is behind a wall',
+        run: async ({ bot, at, fill, teleport, command, expectBlock }) => {
+            await teleport(7, 0, 7);
+            const seen = at(10, 0, 7), hidden = at(4, 0, 7);
+            await command(`/setblock ${seen.x} ${seen.y} ${seen.z} chest`);
+            await command(`/setblock ${hidden.x} ${hidden.y} ${hidden.z} crafting_table`);
+            await fill(5, 0, 5, 5, 3, 9, 'stone');
+            await expectBlock(5, 2, 7, 'stone');
+            const situation = new Situation({ name: bot.username });
+            situation.attach(bot);
+            agent_settings.situation = { enabled: true, sight_only: true, max_chars: 1600 };
+            try {
+                const text = situation.render();
+                const here = bot.entity.position.floored();
+                assert.match(text, new RegExp(`You: at block \\(${here.x}, ${here.y}, ${here.z}\\)`), text);
+                assert.match(text, /Standing on smooth_stone, open sky above/, text);
+                assert.match(text, new RegExp(`chest \\(${seen.x}, ${seen.y}, ${seen.z}\\)`), text);
+                assert.doesNotMatch(text, /crafting_table/, text);
+                assert.match(text, /West: open for 1, then stone/, text);
+                agent_settings.situation.sight_only = false;
+                assert.match(situation.render(), /crafting_table/);
+                await command(`/setblock ${seen.x} ${seen.y} ${seen.z + 1} torch`);
+                await waitFor(() => /air -> torch/.test(situation.render()), 3000);
+                const began = Date.now();
+                for (let i = 0; i < 20; i++) situation.render();
+                assert.ok(Date.now() - began < 2000, `20 renders took ${Date.now() - began} ms`);
+            } finally {
+                delete agent_settings.situation;
             }
         }
     },
