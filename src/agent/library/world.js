@@ -285,6 +285,47 @@ export function getNearestEntityWhere(bot, predicate, maxDistance=16) {
 }
 
 
+export async function checkPath(bot, x, y, z, closeness = 1) {
+    /**
+     * Checks whether a player can walk from where the bot stands to a place without breaking or placing a block:
+     * the way to prove a tunnel, stairs or a bridge is finished. Nothing is moved or changed.
+     * @param {Bot} bot - The bot to start from.
+     * @param {number} x, y, z - The place to reach.
+     * @param {number} closeness - How near counts as there. Defaults to 1.
+     * @returns {Promise<string>} - Whether there is a way, how long, or where it ends.
+     * @example
+     * log(bot, await world.checkPath(bot, -44, 30, -95));
+     **/
+    const movements = new pf.Movements(bot);
+    movements.canDig = false;
+    movements.allow1by1towers = false;
+    movements.allowParkour = false; // a way that needs a jump over a gap is not a finished way
+    movements.scafoldingBlocks = [];
+    const goal = new pf.goals.GoalNear(x, y, z, closeness);
+    const from = bot.entity.position.floored();
+    const there = `(${x}, ${y}, ${z})`;
+    let found;
+    try {
+        // a search of its own, carried on over several ticks: it is no part of a path the bot may be walking
+        for (const step of bot.pathfinder.getPathFromTo(movements, bot.entity.position, goal, { timeout: 3000 })) {
+            found = step.result;
+            if (found.status !== 'partial') break;
+            await new Promise(resolve => setTimeout(resolve, 0));
+        }
+    } catch (error) {
+        return `Could not check the way to ${there}: ${error.message}`;
+    }
+    const steps = found?.path?.length ?? 0;
+    if (!found) return `Could not check the way to ${there}.`;
+    if (found.status === 'success')
+        return `There is a way on foot from (${from.x}, ${from.y}, ${from.z}) to ${there}: ${steps} steps, with nothing to break or place.`;
+    const last = steps > 0 ? found.path[steps - 1] : null;
+    const reached = last ? ` The way gets as far as (${Math.floor(last.x)}, ${Math.floor(last.y)}, ${Math.floor(last.z)}), ${Math.round(Math.hypot(last.x - x, last.y - y, last.z - z))} blocks short: look at what is between there and the goal.` : '';
+    return found.status === 'timeout'
+        ? `No way on foot from (${from.x}, ${from.y}, ${from.z}) to ${there} was found in the time given.${reached}`
+        : `There is no way on foot from (${from.x}, ${from.y}, ${from.z}) to ${there} without breaking or placing blocks.${reached}`;
+}
+
 export function describePlayerView(bot, name) {
     /**
      * Says where a player stands and what they look at, so that "here" and "this" in what they say can be told.

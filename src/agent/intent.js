@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import settings from './settings.js';
 
 // What the agent is working on, kept apart from the conversation: a goal, its steps and how far they are. The
 // conversation is compacted and forgets, and a goal that lives only there is lost half way through long work.
@@ -35,12 +36,60 @@ function sound(intent) {
 export class IntentStore {
     constructor(agent) {
         this.agent = agent;
+        this.verify = !!settings.verify_work; // whether what was done is checked against what the bot records
         this.dir = `./bots/${agent.name}`;
         this.path = `${this.dir}/intent.json`;
         this.current = null;
         this.suspended = []; // goals put aside for a side job, the last put aside is taken up first
         this.interrupted_by = null; // the player who spoke while the goal was worked on, until the work goes on
         this.had_file = false; // whether a saved state was read, which then says what the goal is after a restart
+        this.step_start = null; // the ledger mark and the inventory when the step in hand was taken up
+        this.looked = false; // whether the world was looked at since the last step was done
+        this.end_refused = false; // an end without a look is sent back once, not for ever
+    }
+
+    /** A command that reads the world was used. */
+    noteLook() {
+        this.looked = true;
+    }
+
+    _inventory() {
+        const counts = {};
+        for (const item of this.agent.bot?.inventory?.items?.() ?? []) counts[item.name] = (counts[item.name] ?? 0) + item.count;
+        return counts;
+    }
+
+    _beginStep() {
+        this.step_start = { mark: this.agent.ledger?.mark() ?? 0, items: this._inventory() };
+        this.looked = false;
+        this.end_refused = false;
+    }
+
+    /** What the bot did since the step in hand was taken up, as the ledger and its inventory have it. */
+    _sinceStep() {
+        if (!this.step_start) return '';
+        const parts = [];
+        const did = this.agent.ledger?.since(this.step_start.mark);
+        if (did) parts.push(did);
+        const now = this._inventory();
+        const changes = [];
+        for (const name of new Set([...Object.keys(now), ...Object.keys(this.step_start.items)])) {
+            const diff = (now[name] ?? 0) - (this.step_start.items[name] ?? 0);
+            if (diff !== 0) changes.push(`${diff > 0 ? '+' : ''}${diff} ${name}`);
+        }
+        if (changes.length > 0) parts.push(`your items changed by ${changes.slice(0, 10).join(', ')}`);
+        return parts.length > 0 ? ` As recorded, during it you ${parts.join('; ')}. If that is not what the step was for, it is not done.` : ' As recorded, during it you broke and placed nothing and your items did not change.';
+    }
+
+    /**
+     * Whether the goal may end now. A goal with a condition is ended after a look at the world, not from memory.
+     * @returns {string | null} what to tell the model instead of ending, or null to end.
+     */
+    refuseEnd() {
+        const intent = this.current;
+        if (!intent?.done_when || this.looked || this.end_refused) return null;
+        this.end_refused = true;
+        return `Not ended yet. This goal is done when: ${intent.done_when}. You have not looked since your last step. Check it in the world first, with a command that reads it (scanBlocks, blockAt, inventory, checkPath or the like), then use endGoal again. If it can not be reached, say why and use endGoal again.`;
     }
 
     load() {
@@ -99,7 +148,9 @@ export class IntentStore {
         if (!steps.some(step => step.state === 'doing')) {
             const next = steps.find(step => step.state === 'todo');
             if (next) next.state = 'doing';
+            this._beginStep();
         }
+        else if (!this.step_start) this._beginStep();
     }
 
     stepInHand() {
@@ -117,12 +168,14 @@ export class IntentStore {
         hand.step.state = 'done';
         hand.step.note = note;
         this.current.updated = Date.now();
+        const record = this.verify ? this._sinceStep() : '';
+        this.step_start = null;
         this.startNext();
         this.save();
         const next = this.stepInHand();
         return next
-            ? `Step ${hand.index + 1} is done. Now step ${next.index + 1}: ${next.step.text}`
-            : `Step ${hand.index + 1} is done, and it was the last. Check that the goal is reached${this.current.done_when ? ` (${this.current.done_when})` : ''}, then end it with endGoal, or use replan if more is needed.`;
+            ? `Step ${hand.index + 1} is done.${record} Now step ${next.index + 1}: ${next.step.text}`
+            : `Step ${hand.index + 1} is done, and it was the last.${record} Check that the goal is reached${this.current.done_when ? ` (${this.current.done_when})` : ''}, then end it with endGoal, or use replan if more is needed.`;
     }
 
     /** Replaces the steps that are not done yet. */
@@ -145,6 +198,8 @@ export class IntentStore {
     finish() {
         this.current = this.suspended.pop() ?? null;
         this.interrupted_by = null;
+        this.step_start = null;
+        this.end_refused = false;
         this.save();
         return this.current;
     }

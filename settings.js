@@ -64,6 +64,8 @@ const settings = {
     "proactive": { "preset": "conservative" },
     // answer players in the middle of work without dropping the work, and do not say the same thing twice in a row
     "talk_while_working": false,
+    // tell the model what its actions broke and placed, and have a goal with a condition looked at before it ends
+    "verify_work": false,
     // keep the goal and its steps in a file of their own, apart from the conversation
     "intent": { "enabled": false },
     // tell the model what is around the bot with every request; see src/agent/situation.js. sight_only limits it to

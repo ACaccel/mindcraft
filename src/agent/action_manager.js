@@ -1,4 +1,5 @@
 import assert from 'assert';
+import settings from './settings.js';
 const MAX_OUTPUT_CHARS = 2000;
 
 /**
@@ -179,6 +180,7 @@ export class ActionManager {
             }
 
             // start the action. What it returns says how it went: false is a skill that could not do what it was for
+            const ledger_mark = this.agent.ledger?.mark();
             const result = await actionFn();
 
             // mark action as finished + cleanup
@@ -193,6 +195,12 @@ export class ActionManager {
             let interrupted = this.agent.bot.interrupt_code;
             let timedout = this.timedout;
             this.agent.clearBotLogs();
+            // what the action broke and placed on the way, also where no skill said so: a path that dug or
+            // left a pillar is otherwise a mess nobody knows about
+            if (settings.verify_work && actionLabel.startsWith('action:') && ledger_mark !== undefined) {
+                const did = this.agent.ledger.since(ledger_mark);
+                if (did) output += `${!output || output.endsWith('\n') ? '' : '\n'}In the world, you ${did}.\n`;
+            }
 
             // if not interrupted and not generating, emit idle event
             if (!interrupted) {

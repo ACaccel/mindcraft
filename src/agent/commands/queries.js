@@ -156,6 +156,18 @@ export const queryList = [
         }
     },
     {
+        name: "!checkPath",
+        description: "Check whether a player can walk from where you stand to a place without breaking or placing any block, and if not, how far the way gets. Use it to prove that a tunnel, stairs or a bridge you made can be walked.",
+        params: {
+            'x': { type: 'int', description: 'x coordinate of the place to reach' },
+            'y': { type: 'int', description: 'y coordinate' },
+            'z': { type: 'int', description: 'z coordinate' }
+        },
+        perform: async function (agent, x, y, z) {
+            return pad(await world.checkPath(agent.bot, x, y, z));
+        }
+    },
+    {
         name: "!locate",
         description: 'Find where a target is, without going there: a player, the nearest entity or block of a type, or one entity by its id.',
         params: {

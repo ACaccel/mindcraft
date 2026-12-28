@@ -423,6 +423,8 @@ export const actionsList = [
         name: '!endGoal',
         description: 'Call when you have accomplished your goal. It will stop self-prompting and the current action. ',
         perform: async function (agent) {
+            const look_first = settings.verify_work ? agent.intent?.refuseEnd() : null;
+            if (look_first) return look_first;
             await agent.self_prompter.stop();
             const back = agent.intent?.finish();
             if (!back) return 'Self-prompting stopped.';

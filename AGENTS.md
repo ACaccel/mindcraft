@@ -63,6 +63,8 @@ count for the files you touched before and after.
 - **Talk turn**: a turn that answers a player while an action or a goal is in hand (`talk_while_working`). It goes
   to the chat model and does not end the work unless its commands change it.
 - **Goal**: a self-prompting loop. A goal the bot starts on an idle event has a budget and ends on its own.
+- **Ledger**: the program's own record of the blocks the bot broke and placed (`src/agent/ledger.js`), told with
+  action results and finished steps when `verify_work` is on.
 - **Intent**: the goal with its steps and their progress, kept in `bots/<name>/intent.json` apart from the
   conversation (`intent.enabled`). A goal put aside for a side job is taken up again when the side job ends.
 - **Build**: blocks players placed, found from the kinds of block, with the ground under them. Skills break a

@@ -7,6 +7,7 @@ import * as world from '../../src/agent/library/world.js';
 import { SITE_SIZE, sleep, waitFor } from './site.js';
 import agent_settings from '../../src/agent/settings.js';
 import { Situation } from '../../src/agent/situation.js';
+import { Ledger } from '../../src/agent/ledger.js';
 
 /**
  * Interrupts a running skill the way the agent does, again every 300 ms like ActionManager.stop,
@@ -300,6 +301,36 @@ export const tests = [
                 assert.ok(Date.now() - began < 2000, `20 renders took ${Date.now() - began} ms`);
             } finally {
                 delete agent_settings.situation;
+            }
+        }
+    },
+    {
+        name: 'checkPath tells whether a place can be walked to as the world is, and the ledger what was broken',
+        run: async ({ bot, at, teleport, command, expectBlock }) => {
+            await teleport(3, 0, 7);
+            const low = at(8, 0, 5), high = at(12, 3, 9), goal = at(10, 1, 7), door = at(8, 1, 7); // the box has a floor of its own
+            await command(`/fill ${low.x} ${low.y} ${low.z} ${high.x} ${high.y} ${high.z} stone hollow`);
+            await expectBlock(8, 1, 7, 'stone');
+            const ledger = new Ledger();
+            ledger.attach(bot);
+            try {
+                const shut = await world.checkPath(bot, goal.x, goal.y, goal.z, 0);
+                assert.match(shut, /no way on foot|No way on foot/, shut);
+                assert.equal(bot.blockAt(door).name, 'stone', 'the check broke a block');
+                const mark = ledger.mark();
+                assert.ok(await skills.breakBlockAt(bot, door.x, door.y, door.z));
+                assert.ok(await skills.breakBlockAt(bot, door.x, door.y + 1, door.z));
+                assert.equal(ledger.since(mark), `broke 2 stone at (${door.x}, ${door.y}, ${door.z}) and (${door.x}, ${door.y + 1}, ${door.z})`);
+                const open = await world.checkPath(bot, goal.x, goal.y, goal.z, 0);
+                assert.match(open, /There is a way on foot .* with nothing to break or place/, open);
+                // one placement is one entry, by whichever of the bot's two ways of placing it was made
+                await command(`/give ${bot.username} cobblestone 4`);
+                await waitFor(() => bot.inventory.items().some(item => item.name === 'cobblestone'), 3000);
+                const placing = ledger.mark();
+                assert.ok(await skills.placeBlock(bot, 'cobblestone', door.x, door.y, door.z));
+                assert.equal(ledger.since(placing), `placed 1 cobblestone at (${door.x}, ${door.y}, ${door.z})`);
+            } finally {
+                await command(`/fill ${low.x} ${low.y} ${low.z} ${high.x} ${high.y} ${high.z} air`);
             }
         }
     },

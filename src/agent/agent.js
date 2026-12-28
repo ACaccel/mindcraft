@@ -12,6 +12,7 @@ import { containsLegacyCommand, parseLegacyCommand, parseCommandBlocks, maxChain
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { IntentStore } from './intent.js';
+import { Ledger } from './ledger.js';
 import { Situation } from './situation.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
@@ -83,6 +84,7 @@ export class Agent {
         this.intent = settings.intent?.enabled ? new IntentStore(this) : null;
         if (this.intent && load_mem) this.intent.load();
         this.situation = new Situation(this);
+        this.ledger = new Ledger();
         await this.prompter.initExamples();
 
         let save_data = null;
@@ -98,6 +100,7 @@ export class Agent {
         watchAggro(this.bot);
         installReflexes(this.bot);
         this.situation.attach(this.bot);
+        this.ledger.attach(this.bot);
         
         // Connection Handler
         const onDisconnect = (event, reason) => {
@@ -517,6 +520,9 @@ export class Agent {
             // got out of hand. Commands that are done at once, like equipping an item, would look like one
             if (i > 0) await new Promise(resolve => setTimeout(resolve, 50));
 
+            // a look at the world, which the end of a goal with a condition wants to have had
+            if (!isAction(command.commandName) && !['!goal', '!endGoal', '!nextStep', '!replan', '!stop'].includes(command.commandName))
+                this.intent?.noteLook();
             if (from_player && (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))) {
                 this.work_changes++;
                 work_changes = this.work_changes; // its own commands are not what stops this response

@@ -94,6 +94,10 @@ proxy does not weaken them.
   if needed. A top half needs a block above or beside the spot.
 - Code docs: `relevant_docs_count` is `-1`, so generated code is written with
   the docs of every skill; they sit in the cached part of the prompt.
+- Checked work: with `verify_work` on in `settings.js`, each action result ends with the blocks the bot broke
+  and placed during it (also those a walk dug or left behind), a finished step is told the same, and a goal
+  that has a condition is sent back once when the bot ends it without having looked at the world.
+  `!checkPath` tells whether a place can be walked to without breaking or placing a block.
 - Situation: with `situation` on in `settings.js`, every request tells the
   model where the bot is, the ground around it, who and what it can see, and
   what happened in the last two minutes. With `sight_only` it holds only what is

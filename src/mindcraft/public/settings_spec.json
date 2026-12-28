@@ -172,6 +172,11 @@
         "description": "A player who speaks while the bot works is answered by the chat model without the work being dropped, unless the answer changes the work. Also keeps the bot from saying nearly the same thing twice within a minute.",
         "default": false
     },
+    "verify_work": {
+        "type": "boolean",
+        "description": "Adds to each action's result what the bot broke and placed during it, adds the same to a step marked done, and sends back the end of a goal that has a condition once if the world was not looked at since the last step.",
+        "default": false
+    },
     "intent": {
         "type": "object",
         "description": "Keeps the goal and its steps in bots/<name>/intent.json, apart from the conversation. {\"enabled\": true or false}.",
