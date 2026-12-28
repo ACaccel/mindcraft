@@ -241,9 +241,16 @@ export class Prompter {
      * Asks the model for the agent's next turn. One at a time: the agent takes its turns in order (Agent.takeTurn),
      * so a response is never thrown away for a message that came in while it was written.
      */
+    /** Whether a request made now, outside a goal, would go to another model than the one that does the work. */
+    splitsWork() {
+        const prompter = this.agent.self_prompter;
+        return this.goal_model !== this.chat_model && !(prompter?.isActive?.() && !prompter.budget);
+    }
+
     /** What a conversation request is for, as the usage log names it. */
     _convoKind(model, messages, options) {
         if (options.talk) return 'talk';
+        if (options.work) return 'work';
         const last = messages[messages.length - 1];
         if (last?.role === 'system' && typeof last.content === 'string' && last.content.startsWith('(EVENT)')) return 'event';
         return model === this.goal_model && this.agent.self_prompter?.isActive?.() ? 'goal' : 'chat';
@@ -276,8 +283,9 @@ export class Prompter {
     }
 
     /**
-     * @param {{talk?: boolean}} options - talk: an answer to a player given in the middle of work, which is for
-     *     the model that chats also while a goal is on.
+     * @param {{talk?: boolean, work?: boolean}} options - talk: an answer to a player given in the middle of work,
+     *     which is for the model that chats also while a goal is on. work: for the model that does the work also
+     *     when no goal is on.
      */
     async promptConvo(messages, options = {}) {
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
@@ -288,7 +296,7 @@ export class Prompter {
             this.last_system_prompt = prompt.replaceAll(CACHE_BREAK, '\n'); // kept for the MindServer page
             // a goal the agent set itself when idle has a budget, and stays with the chat model
             const prompter = this.agent.self_prompter;
-            const model = !options.talk && prompter?.isActive?.() && !prompter.budget ? this.goal_model : this.chat_model;
+            const model = options.work || (!options.talk && prompter?.isActive?.() && !prompter.budget) ? this.goal_model : this.chat_model;
             prompt = this.promptFor(model, prompt);
             let generation;
 

@@ -65,6 +65,8 @@ const settings = {
     // pause a goal still worked on when no human player has been online for this many seconds, and take it up
     // again when one is back. 0 never pauses
     "pause_when_alone_secs": 300,
+    // where the chat model's answer to a player would start work, ask the goal model for that answer instead
+    "work_model_plans": true,
     // tell the model what its actions broke and placed, and have a goal with a condition looked at before it ends
     "verify_work": true,
     // keep the goal and its steps in a file of their own, apart from the conversation

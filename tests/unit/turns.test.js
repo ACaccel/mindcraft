@@ -284,6 +284,25 @@ agentTest('and so does a command a player types', async () => {
     assert.ok(agent.work_changes > changes, 'the typed command did not count as a change of work');
 });
 
+agentTest('an answer that would start work is asked of the work model, and talk is not', async () => {
+    setSettings({ ...base_settings, work_model_plans: true });
+    agent.prompter.splitsWork = () => true;
+    try {
+        agent.script.push('Sure. ' + eat('apple'), 'Eating one. ' + eat('apple'), 'Done.');
+        await agent.handleMessage('steve', 'eat an apple');
+        assert.deepEqual(agent.asked_options.map(options => !!options.work), [false, true, false]);
+        assert.equal(agent.bot.eaten.length, 1, 'only the work model\'s answer was carried out');
+        assert.ok(agent.said.includes('Eating one.') && !agent.said.includes('Sure.'));
+
+        agent.asked_options.length = 0;
+        agent.script.push('Hello steve.');
+        await agent.handleMessage('steve', 'hello');
+        assert.deepEqual(agent.asked_options.map(options => !!options.work), [false]);
+    } finally {
+        delete agent.prompter.splitsWork;
+    }
+});
+
 agentTest('the same thing is not said twice in a row', async () => {
     setSettings({ ...base_settings, talk_while_working: true });
     agent.script.push('Sorry, I will stop now and wait for you.', 'Sorry, I will stop now, and wait for you!', 'Something else entirely.');

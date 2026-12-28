@@ -102,6 +102,9 @@ proxy does not weaken them.
   real models of `profile.json`: a scripted player speaks and points, the world is checked, and transcripts
   and token use go to `results/eval/`. It costs model requests, and one run is a sample, not a verdict:
   `--repeat n` runs each scenario n times, `--filter text` picks some, `./bot eval stop` removes the server.
+- Models: chat is answered by `model`, a goal is worked on by `goal_model`, code is written by `code_model`.
+  With `work_model_plans` on, an answer of the chat model that would start work is asked of `goal_model`
+  instead, so that the cheaper model only ever talks.
 - Usage: every model request is noted in `bots/<name>/usage.jsonl` with what it was for and its tokens;
   `./bot usage [hours]` sums it.
 - Nobody online: when no human player has been on the server for `pause_when_alone_secs` (300 here, `0`

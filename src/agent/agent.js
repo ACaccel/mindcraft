@@ -277,6 +277,12 @@ export class Agent {
         return watch.humans().length === 0;
     }
 
+    /** Whether a response has a command that does something in the world or sets a goal. */
+    _startsWork(response) {
+        return parseCommandBlocks(response ?? '').some(command =>
+            !command.error && (isAction(command.commandName) || command.commandName === '!goal'));
+    }
+
     requestInterrupt() {
         this.bot.interrupt_code = true;
         this.bot.stopDigging();
@@ -476,7 +482,14 @@ export class Agent {
             this.prompting++;
             const prompt_number = ++this.prompts_started;
             try {
-                const response = await this.prompter.promptConvo(history, options);
+                let response = await this.prompter.promptConvo(history, options);
+                // The chat model answers what is only talk. Where its answer would start work, that work is
+                // planned by the model that does the work instead: which block, which way round, how many, is
+                // where the smaller model goes wrong, and a wrong start is paid for through the whole job
+                if (settings.work_model_plans && !options.talk && this.prompter.splitsWork?.() && this._startsWork(response)) {
+                    console.log('The answer starts work: asking the work model for it.');
+                    response = await this.prompter.promptConvo(history, { ...options, work: true });
+                }
                 this.prompts_finished = Math.max(this.prompts_finished, prompt_number);
                 return { response, player_inputs };
             } finally {

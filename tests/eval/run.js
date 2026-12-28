@@ -141,7 +141,7 @@ async function main() {
                         intent: { enabled: true }, situation: { enabled: true, sight_only: true, max_chars: 1600 },
                         talk_while_working: true, verify_work: true, saved_skills: { enabled: true, max: 30 },
                         relevant_docs_count: -1, pause_when_alone_secs: 0, proactive: { preset: 'off' },
-                        blocked_actions: ['!stats', '!inventory'], num_examples: 2,
+                        blocked_actions: ['!stats', '!inventory'], num_examples: 2, work_model_plans: true,
                         ...(scenario.settings ?? {}),
                     },
                 });
