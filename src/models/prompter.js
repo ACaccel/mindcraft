@@ -265,6 +265,7 @@ export class Prompter {
                 appendFileSync(`./bots/${this.agent.name}/usage.jsonl`, JSON.stringify({
                     time: new Date(began).toISOString(), kind, model: model.model_name ?? '',
                     input: cached + written + (usage.input_tokens ?? 0), cached, cache_written: written,
+                    cache_written_1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? null,
                     output: usage.output_tokens ?? 0, ms: Date.now() - began,
                 }) + '\n');
             } catch (error) {

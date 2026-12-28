@@ -11,6 +11,8 @@ import { strictFormat, CACHE_BREAK } from '../utils/text.js';
 //   "model": "claude-code/sonnet"
 //   "model": { "model": "claude-code/opus", "params": { "effort": "low", "cli_path": "C:/path/to/claude.exe" } }
 //
+// params.cache_conversation: false sends the conversation the way it was before it was laid out for the cache.
+//
 // The model is an alias (sonnet, opus, haiku, fable) or a full model name, and the CLI's default when
 // left out. params.cli_path is only needed when `claude` is not on the PATH.
 //
@@ -44,7 +46,7 @@ export class ClaudeCode {
         console.log(`Awaiting Claude Code response from ${this.model_name || 'the default model'}...`);
         try {
             const [system, ...state] = (systemMessage || '').split(CACHE_BREAK);
-            const res = await this._run(flatten(strictFormat(turns), state.join('\n').trim()), system);
+            const res = await this._run(flatten(strictFormat(turns), state.join('\n').trim(), this.params.cache_conversation !== false), system);
             console.log('Received.');
             return res;
         } catch (err) {
@@ -157,27 +159,49 @@ export class ClaudeCode {
     }
 }
 
-// Print mode takes one user message and no earlier assistant turns, so a conversation is written out
-// inside that one message, after the part of the prompt that changes from request to request, if it has one.
-// Returns the message's content blocks.
-function flatten(messages, state = '') {
+// Print mode takes one user message and no earlier assistant turns, so a conversation is written out inside that
+// one message. Returns the message's content blocks.
+//
+// The conversation comes first, one block for each turn, with a cache mark on its last block; the part of the
+// prompt that changes from request to request comes after it. The CLI marks only the end of the message for the
+// cache, so with the state in front, or without a mark of its own, the conversation was written to the cache
+// anew with every request and never read from it. Marked, the next request finds the turns it shares with this
+// one: a block boundary is where an earlier request's cache can be picked up, which is why turns are not merged.
+// The mark's lifetime has to be the CLI's own (an hour): a shorter one in front of it is refused.
+function flatten(messages, state = '', cache = true) {
     const blocks = (content) => typeof content === 'string' ? [{ type: 'text', text: content }] : content;
     if (messages.length === 1 && !state) return blocks(messages[0].content);
 
-    const merged = [];
-    const add = (block) => {
-        const last = merged[merged.length - 1];
-        if (block.type === 'text' && last?.type === 'text') last.text += block.text;
-        else merged.push({ ...block });
+    const out = [];
+    const add = (block, merge) => {
+        const last = out[out.length - 1];
+        if (merge && block.type === 'text' && last?.type === 'text') last.text += block.text;
+        else out.push({ ...block });
     };
-    const text = (text) => add({ type: 'text', text });
-    if (state) text(state + '\n\n');
-    text('This is the conversation so far. You are the assistant in it.\n\n');
-    for (const msg of messages) {
-        text(`<turn role="${msg.role}">\n`);
-        blocks(msg.content).forEach(add);
-        text('\n</turn>\n');
+    const ending = '\nWrite the next assistant turn. Respond with its text only, without the turn tags.';
+    if (!cache) {
+        // the layout from before the conversation was cached: the state leads, and everything is one text
+        const text = (text) => add({ type: 'text', text }, true);
+        if (state) text(state + '\n\n');
+        text('This is the conversation so far. You are the assistant in it.\n\n');
+        for (const msg of messages) {
+            text(`<turn role="${msg.role}">\n`);
+            blocks(msg.content).forEach(block => add(block, true));
+            text('\n</turn>\n');
+        }
+        text(ending);
+        return out;
     }
-    text('\nWrite the next assistant turn. Respond with its text only, without the turn tags.');
-    return merged;
+
+    add({ type: 'text', text: 'This is the conversation so far. You are the assistant in it.\n\n' });
+    for (const msg of messages) {
+        // a turn is one block, or one for each stretch of text between its images
+        const first = out.length;
+        add({ type: 'text', text: `<turn role="${msg.role}">\n` });
+        blocks(msg.content).forEach(block => add(block, out.length > first));
+        add({ type: 'text', text: '\n</turn>\n' }, out.length > first);
+    }
+    out[out.length - 1].cache_control = { type: 'ephemeral', ttl: '1h' };
+    add({ type: 'text', text: (state ? `\nThis is how things are right now:\n${state}\n` : '') + ending });
+    return out;
 }
