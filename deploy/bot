@@ -94,13 +94,14 @@ case "$cmd" in
     cp ../bots/*.js ../results/eval-bots/ # the code templates the agent reads from its bots folder
     token="$(grep '^CLAUDE_CODE_OAUTH_TOKEN=' .env | cut -d= -f2-)"
     shift
-    CLAUDE_CODE_OAUTH_TOKEN="$token" docker run --rm --network mindcraft-eval \
+    # --init and xvfb as in compose.yml: a scenario that turns vision on draws with OpenGL
+    CLAUDE_CODE_OAUTH_TOKEN="$token" docker run --rm --init --network mindcraft-eval \
       -e CLAUDE_CODE_OAUTH_TOKEN -e NODE_OPTIONS=--dns-result-order=ipv4first \
       -v "$PWD/../src:/app/src:ro" -v "$PWD/../tests:/app/tests:ro" -v "$PWD/../profiles:/app/profiles:ro" \
       -v "$PWD/../settings.js:/app/settings.js:ro" -v "$PWD/../package.json:/app/package.json:ro" \
       -v "$PWD/../main.js:/app/main.js:ro" -v "$PWD/profile.json:/eval/profile.json:ro" \
       -v "$PWD/../results/eval:/app/results/eval" -v "$PWD/../results/eval-bots:/app/bots" \
-      mindcraft-acserver:local node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
+      mindcraft-acserver:local xvfb-run -a node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
       --profile /eval/profile.json --out /app/results/eval "$@"
     ;;
   usage)

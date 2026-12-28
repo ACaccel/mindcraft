@@ -62,6 +62,8 @@ export class VisionInterpreter {
         if (!this.allow_vision || !this.agent.prompter.vision_model.sendVisionRequest) {
             return "Vision is disabled. Use other methods to describe the environment.";
         }
+        if (!this.camera || this.camera_error || this.camera.error)
+            return "The camera could not be started, so there is nothing to look with. Use other methods to describe the environment.";
         const bot = this.agent.bot;
         let point, what;
         if (found.block) {
@@ -72,7 +74,9 @@ export class VisionInterpreter {
             point = entity.position.offset(0, entity.height ?? 1, 0);
             what = entity.type === 'player' ? `player ${entity.username}` : `${entity.name} (entity ${entity.id})`;
         }
-        await bot.lookAt(point);
+        // turned at once: a smooth turn is still under way when this returns, and the picture is of where the
+        // head was
+        await bot.lookAt(point, true);
         const filename = await this.camera.capture();
         return `Looking at ${what}\nImage analysis: "${await this.analyzeImage(filename)}"`;
     }

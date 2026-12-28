@@ -261,4 +261,22 @@ export const scenarios = [
             return 'compare the number of requests between runs: waiting should cost one or two';
         },
     },
+    {
+        name: 'reads a letter off a wall by looking at it',
+        timeout: 4 * MINUTE,
+        player_at: [2, 0, 5],
+        settings: { allow_vision: true },
+        setup: async (w) => {
+            // a red T on a white wall, the same from either side: only its shape tells what it is
+            await w.fill(3, 0, 9, 9, 6, 9, 'white_concrete');
+            await w.fill(4, 5, 9, 8, 5, 9, 'red_concrete');
+            await w.fill(6, 1, 9, 6, 4, 9, 'red_concrete');
+        },
+        run: async (w) => {
+            await w.say(`用眼睛看一下 ${abs(w, 6, 3, 9)} 那面白牆（用 lookAt 指令親眼看，不要掃描方塊），上面用紅色排了一個英文字母，是哪個字母？`);
+            await w.untilSaid(/(^|[^A-Za-z])T([^A-Za-z]|$)/, 3.5 * MINUTE);
+            // a scan tells the letter too, and cheaper; this is here for the eyes, so it has to have used them
+            if (!/Image analysis:/.test(w.readLog())) throw new Error('it named the letter without looking at the wall');
+        },
+    },
 ];

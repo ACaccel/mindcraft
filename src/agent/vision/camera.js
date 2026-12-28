@@ -100,7 +100,26 @@ export class Camera extends EventEmitter {
         return await getBufferFromStream(imageStream);
     }
 
+    /**
+     * Waits until the picture would show the world as it is: the camera has loaded it, and blocks that changed
+     * a moment ago, which are drawn anew behind the game, have been. Gives up waiting after a while, since a
+     * picture that is a little behind is still better than none.
+     */
+    async _settle() {
+        const wait = (promise, ms) => {
+            let timer;
+            return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+        };
+        if (!this.ready && !this.error) {
+            let onReady;
+            await wait(new Promise(resolve => { onReady = resolve; this.once('ready', onReady); }), 20000);
+            this.removeListener('ready', onReady);
+        }
+        await wait(this.viewer.waitForChunksToRender(), 30000);
+    }
+
     async capture() {
+        await this._settle();
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const filename = `screenshot_${timestamp}`;
 

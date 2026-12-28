@@ -101,6 +101,8 @@ function makeEvalContext(world, session, transcript) {
             }, timeout, 'the bot to finish what it was doing');
         },
         agentInventory: () => session.agent.inventory,
+        /** What the agent has written to its log so far. */
+        readLog: () => session.readLog(),
         until: waitFor,
         sleep,
         Vec3,
