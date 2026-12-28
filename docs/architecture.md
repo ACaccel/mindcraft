@@ -1,0 +1,50 @@
+# Architecture
+
+How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are defined in the glossary of
+[`AGENTS.md`](../AGENTS.md).
+
+## Components
+
+| Component | Where | What it does |
+| --- | --- | --- |
+| MindServer | `src/mindcraft/` | Starts one process per agent and hosts the web page |
+| Agent | `src/agent/agent.js` | Takes **turns**: builds a prompt, asks the model, runs the commands of the response |
+| Memory | `src/agent/history.js`, `src/agent/memory/` | The **window**, and what **compaction** keeps: **facts**, a **summary**, the **archive** |
+| Events and goals | `src/agent/proactive.js`, `self_prompter.js` | Prompt the model when nobody spoke: game **events**, and the **goal** loop |
+| Commands | `src/agent/commands/` | What the model can ask for; each calls a skill |
+| Skills | `src/agent/library/` | What happens in the game: moving, digging, placing, crafting, and the protection of **builds** |
+| Modes and reflexes | `src/agent/modes.js`, `reflexes.js` | Behaviour that runs every tick without the model |
+| Models | `src/models/` | One file per provider; `prompter.js` fills the prompts and picks the model for each kind of request |
+| Deployment | `deploy/` | The live bot: Docker image, settings, profile, and the proxy it joins the server through |
+
+## Data flow
+
+1. A chat message, a game event or the goal loop asks for a turn. Turns run one at a time, in the order asked.
+2. The prompter fills the profile's prompt: commands, facts, summary, recalled archive passages, the bot's state,
+   then the window. A player's message carries where the player stands and what they look at.
+3. The model's response is sent to chat, and its command blocks run in order until one fails or a player speaks.
+4. Each command's result is added to the window as a system message, and the next turn follows.
+5. When the window is full, compaction moves the oldest turns to the archive behind the conversation, and the
+   memory model rewrites the summary and updates facts.
+
+Generated code (`!newAction`) runs in a sandbox with the skills as its only reach into the game. Only its
+output enters the window; the code is kept in `bots/<name>/action-code/`.
+
+## Key Decisions
+
+- **Three memory layers instead of one summary.** Facts are edited one at a time and never rewritten as a whole,
+  the summary is short and replaced at each compaction, and the archive keeps every turn for keyword recall. One
+  rewritten summary lost detail at every pass. Rejected: vector search, which needs an embedding service.
+- **Prompts are split at a cache break, not reordered.** Claude Code caches the system prompt as one block, so
+  the unchanging part is sent as the system prompt and the changing state with the conversation. Everything
+  before `$CACHE_BREAK` must be identical from request to request.
+- **Model requests start the Claude Code CLI once each.** A resident process would need its own crash and state
+  handling, and the API is billed apart from the plan the CLI uses.
+- **Builds are detected, not configured.** What players built is found from the kinds of block around the bot,
+  so new buildings are protected without marking them out. The cost is that villages and mineshafts count as
+  builds too. A player can lift the protection for one action in chat.
+- **Different models for different work.** Chat uses a fast model; storing memories, writing code and the turns
+  of a goal a player set can each name a better one in the profile. Memory errors are permanent and run behind
+  the conversation, and work needs judgment more than speed.
+- **Upstream is read-only.** Changes go to the fork only; the push address of `origin` is disabled. The memory,
+  turn and event layers have no counterpart upstream, so merging upstream changes to them is manual.
