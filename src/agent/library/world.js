@@ -118,6 +118,26 @@ export function scanBlocks(bot, x1, y1, z1, x2, y2, z2) {
     for (const name of names) res += `\n- ${name}: ${counts[name]}`;
     if (counts['air']) res += `\n- air: ${counts['air']}`;
     if (counts['unloaded']) res += `\n- unloaded (too far away to read): ${counts['unloaded']}`;
+    // A box drawn a block too small cuts a row or a wall in two, and the count then reads as the whole of it: "5
+    // stone" where six stand. Where a block on a face of the box has its like right outside, that is said. Only
+    // for blocks few enough to be something made or looked for: the ground goes on everywhere
+    const beyond = {};
+    const sides = [['west', -1, 0, 0], ['east', 1, 0, 0], ['north', 0, 0, -1], ['south', 0, 0, 1], ['below', 0, -1, 0], ['above', 0, 1, 0]];
+    for (let y = min_y; y <= max_y; y++) {
+        for (let z = min_z; z <= max_z; z++) {
+            for (let x = min_x; x <= max_x; x++) {
+                const { name } = layers[y - min_y][z - min_z][x - min_x];
+                if (name === 'air' || name === 'unloaded' || counts[name] > 64) continue;
+                for (const [side, dx, dy, dz] of sides) {
+                    const outside = x + dx < min_x || x + dx > max_x || y + dy < min_y || y + dy > max_y || z + dz < min_z || z + dz > max_z;
+                    if (outside && bot.blockAt(Vec3(x + dx, y + dy, z + dz))?.name === name)
+                        (beyond[name] ??= new Set()).add(side);
+                }
+            }
+        }
+    }
+    const cut = Object.keys(beyond).slice(0, 6).map(name => `${name} goes on ${[...beyond[name]].map(side => side === 'below' || side === 'above' ? side : `to the ${side}`).join(' and ')}`);
+    if (cut.length > 0) res += `\nThe box cuts through: ${cut.join('; ')}. These counts are not the whole of it: scan a wider box to see the rest.`;
     if (names.length === 0 || volume > max_map_blocks || names.length > symbols.length) {
         if (names.length > 0) res += `\nNo map, the region is too ${volume > max_map_blocks ? 'large' : 'varied'}. Scan a smaller box for one.`;
         return res;

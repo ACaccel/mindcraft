@@ -66,6 +66,17 @@ test('large regions get counts but no map, and huge ones are refused', () => {
     assert.match(scanBlocks(bot, 0, 0, 0, 99, 99, 99), /too large to scan/);
 });
 
+test('a scan says when its box cuts through a row of the same block', () => {
+    // six stones in a row at x 0 to 5, on ground that goes on everywhere
+    const bot = fakeBot((x, y, z) => y === 0 ? 'dirt' : (y === 1 && z === 0 && x >= 0 && x <= 5 ? 'stone' : 'air'));
+    const short = scanBlocks(bot, 0, 1, -1, 4, 1, 1);
+    assert.match(short, /- stone: 5/);
+    assert.match(short, /The box cuts through: stone goes on to the east\. These counts are not the whole of it/);
+    const whole = scanBlocks(bot, -1, 1, -1, 6, 1, 1);
+    assert.match(whole, /- stone: 6/);
+    assert.doesNotMatch(whole, /cuts through/);
+});
+
 test('a player is described by the block they stand in and what they look at', () => {
     const seen = { name: 'cobblestone_stairs', position: new Vec3(-44, 45, -80) };
     const bot = {
