@@ -195,7 +195,9 @@ export class Coder {
                 await executionModule.main();
 
                 const code_output = this.agent.actions.getBotOutputSummary();
-                const summary = "Agent wrote this code: \n```" + this._sanitizeCode(code) + "```\nCode Output:\n" + code_output;
+                // what the code printed is what the conversation keeps. The code itself is a few thousand
+                // characters a run and stays in its file, or a handful of runs fill the window with code
+                const summary = `Agent wrote this code and ran it (kept in ${this.last_code_file}, not shown here).\nCode Output:\n` + code_output;
                 return summary;
             } catch (e) {
                 if (this.agent.bot.interrupt_code)
@@ -284,6 +286,7 @@ export class Coder {
         src = this.code_template.replace('/* CODE HERE */', src);
 
         let filename = this.file_counter + '.js';
+        this.last_code_file = 'action-code/' + filename;
         // if (this.file_counter > 0) {
         //     let prev_filename = this.fp + (this.file_counter-1) + '.js';
         //     unlink(prev_filename, (err) => {
