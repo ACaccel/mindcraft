@@ -81,6 +81,21 @@
         "description": "Length the agent is asked to keep its memory summary under. A summary is cut off at 1.5 times this",
         "default": 4000
     },
+    "max_fact_chars": {
+        "type": "number",
+        "description": "The length the agent's lasting facts may have together. Over it, the ones unchanged for longest are deleted.",
+        "default": 8000
+    },
+    "recall_count": {
+        "type": "number",
+        "description": "Passages from older conversations given to the model with each prompt, picked by what is being said. 0 for none.",
+        "default": 4
+    },
+    "recall_max_chars": {
+        "type": "number",
+        "description": "The most text the recalled passages may take together",
+        "default": 2000
+    },
     "num_examples": {
         "type": "number",
         "description": "Number of examples to select to help prompt better LLM responses",

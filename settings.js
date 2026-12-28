@@ -49,6 +49,9 @@ const settings = {
 
     "max_messages": 30, // max number of messages to keep in context
     "max_memory_chars": 4000, // length the agent is asked to keep its memory summary under. it is cut off at 1.5 times this
+    "max_fact_chars": 8000, // length the agent's lasting facts may have together. over it, the ones unchanged for longest are deleted
+    "recall_count": 4, // passages from older conversations given to the model with each prompt, picked by what is being said. 0 for none
+    "recall_max_chars": 2000, // the most text those passages may take together
     "num_examples": 2, // number of examples to give to the model
     "max_commands": -1, // max number of commands that can be used in consecutive responses. -1 for no limit
     "show_command_syntax": "full", // "full", "shortened", or "none"

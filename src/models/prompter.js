@@ -14,6 +14,9 @@ import { profileDefaults } from '../utils/profiles.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// in front of what $RECALLED is replaced with, when there is something. Nothing is written when there is not
+const RECALLED_INTRO = 'Passages from your older conversations that may have to do with what is being said now. They are not current: things may have changed since.\n';
+
 export class Prompter {
     constructor(agent, profile) {
         this.agent = agent;
@@ -49,6 +52,15 @@ export class Prompter {
         }
         else {
             this.code_model = this.chat_model;
+        }
+
+        // storing memories decides what the agent still knows next month, and runs behind the conversation: it can
+        // be given a better and slower model than the one that talks
+        if (this.profile.memory_model) {
+            this.memory_model = createModel(selectAPI(this.profile.memory_model));
+        }
+        else {
+            this.memory_model = this.chat_model;
         }
 
         if (this.profile.vision_model) {
@@ -159,6 +171,20 @@ export class Prompter {
             prompt = prompt.replaceAll('$MAX_MEMORY_CHARS', this.agent.history.max_memory_chars);
         if (prompt.includes('$MEMORY'))
             prompt = prompt.replaceAll('$MEMORY', this.agent.history.memory);
+        if (prompt.includes('$FACT_LIST')) {
+            // for the model that stores memories: with ids to change them by, and how much room is left
+            const facts = this.agent.history.facts;
+            let list = facts.render(true) || '(none yet. If the old summary holds lasting facts, add them as facts and leave them out of the new summary.)';
+            list += `\n(The facts take ${facts.chars} of ${facts.max_chars} characters.` +
+                (facts.chars > facts.max_chars * 0.9 ? ' That is close to or over the limit: merge entries about the same thing and delete what no longer matters.)' : ')');
+            prompt = prompt.replaceAll('$FACT_LIST', list);
+        }
+        if (prompt.includes('$FACTS'))
+            prompt = prompt.replaceAll('$FACTS', this.agent.history.facts.render() || '(none yet)');
+        if (prompt.includes('$RECALLED')) {
+            const recalled = this.agent.history.recall(messages);
+            prompt = prompt.replaceAll('$RECALLED', recalled ? RECALLED_INTRO + recalled + '\n' : '');
+        }
         if (prompt.includes('$TO_SUMMARIZE'))
             prompt = prompt.replaceAll('$TO_SUMMARIZE', stringifyTurns(to_summarize));
         if (prompt.includes('$CONVO'))
@@ -260,7 +286,7 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.saving_memory;
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
-        let resp = await this.chat_model.sendRequest([], this.promptFor(this.chat_model, prompt));
+        let resp = await this.memory_model.sendRequest([], this.promptFor(this.memory_model, prompt));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
         if (resp?.includes('</think>')) {
             const [_, afterThink] = resp.split('</think>')

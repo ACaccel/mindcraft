@@ -1,5 +1,8 @@
 import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
 import settings from './settings.js';
+import { FactStore } from './memory/facts.js';
+import { Archive } from './memory/archive.js';
+import { parseConsolidation } from './memory/consolidate.js';
 
 
 // summaries that may fail in a row before the turns they were for are dropped from the conversation unsummarized
@@ -21,8 +24,22 @@ export class History {
         this.pending = [];
         this.failed_summaries = 0;
 
-        // Natural language memory as a summary of recent messages + previous memory
+        // Turns the memory holds that could not be written to the archive, because the disk was full or the like.
+        // They are saved with the conversation and written when writing works again
+        this.unarchived = [];
+        this.histories_dir = `./bots/${this.name}/histories`;
+
+        // Memory has three parts. This one is a summary of what has been going on lately, written anew from itself
+        // and the turns that leave the conversation
         this.memory = '';
+
+        // lasting facts, changed one at a time, so they do not wear away as the summary is rewritten
+        this.facts = new FactStore(`./bots/${this.name}/facts.json`, settings.max_fact_chars ?? 8000);
+        this.facts.load();
+
+        // and every turn that ever left the conversation, to look things up in
+        this.archive = new Archive(`./bots/${this.name}/histories`);
+        this.archive.load();
 
         // Maximum number of messages to keep in context before saving chunk to memory
         this.max_messages = settings.max_messages;
@@ -43,17 +60,30 @@ export class History {
     }
 
     /**
-     * Writes the memory anew from the old memory and the given turns.
-     * @returns {Promise<boolean>} false if the model gave nothing to store, and the old memory was kept.
+     * Stores the given turns in the memory: the model changes the facts they bear on and writes the summary anew.
+     * @returns {Promise<boolean>} false if the model gave nothing to store, and the memory was left as it was.
+     * @throws {Error} if what the model gave can not be read. The memory is left as it was then too.
      */
     async summarizeMemories(turns) {
         console.log("Storing memories...");
-        const new_memory = await this.agent.prompter.promptMemSaving(turns);
-        if (!new_memory || new_memory.trim().length === 0) {
+        const stored = parseConsolidation(await this.agent.prompter.promptMemSaving(turns));
+        if (!stored || (stored.summary.length === 0 && stored.facts.length === 0)) {
             console.warn('Memory summary came back empty, keeping the old memory.');
             return false;
         }
-        this.memory = new_memory;
+
+        if (stored.facts.length > 0) {
+            const changed = this.facts.apply(stored.facts);
+            console.log(`Facts: ${changed.added} added, ${changed.updated} updated, ${changed.deleted} deleted.`);
+            for (const ignored of changed.ignored) console.warn('Ignored a change to the facts:', ignored);
+        }
+        for (const fact of this.facts.trim())
+            console.warn(`The facts are over ${this.facts.max_chars} chars. Deleted the one unchanged for longest: [${fact.category}] ${fact.subject}: ${fact.text}`);
+        this.facts.save();
+
+        // a model that only had facts to add may leave the summary out. The old one still stands
+        if (stored.summary.length === 0) return true;
+        this.memory = stored.summary;
 
         // the model is asked for max_memory_chars. models tend to overshoot a little, and cutting right at the
         // limit they were given would lose the end of nearly every summary, which is the newest information
@@ -67,20 +97,42 @@ export class History {
         return true;
     }
 
-    async appendFullHistory(to_store) {
-        if (this.full_history_fp === undefined) {
+    /**
+     * Writes turns that left the conversation to this session's history file, after the ones that could not be
+     * written before. Turns that can not be written now either are kept for the next time.
+     * @returns {boolean} whether they were written.
+     */
+    appendFullHistory(to_store) {
+        this.unarchived.push(...to_store);
+        const newFile = () => {
             const string_timestamp = new Date().toLocaleString().replace(/[/:]/g, '-').replace(/ /g, '').replace(/,/g, '_');
-            this.full_history_fp = `./bots/${this.name}/histories/${string_timestamp}.json`;
-            writeFileSync(this.full_history_fp, '[]', 'utf8');
+            let file = `${this.histories_dir}/${string_timestamp}.json`;
+            for (let n = 2; existsSync(file); n++) file = `${this.histories_dir}/${string_timestamp}_${n}.json`;
+            return file;
+        };
+        let full_history = [];
+        if (this.full_history_fp === undefined) {
+            this.full_history_fp = newFile();
+        } else {
+            try {
+                full_history = JSON.parse(readFileSync(this.full_history_fp, 'utf8'));
+                if (!Array.isArray(full_history)) throw new Error('it does not hold a list');
+            } catch (err) {
+                // the file is left as it is, for what can still be read from it, and a new one is begun
+                console.error(`Could not read ${this.name}'s history file ${this.full_history_fp}: ${err.message}. Starting a new one.`);
+                this.full_history_fp = newFile();
+                full_history = [];
+            }
         }
         try {
-            const data = readFileSync(this.full_history_fp, 'utf8');
-            let full_history = JSON.parse(data);
-            full_history.push(...to_store);
+            full_history.push(...this.unarchived);
             writeFileSync(this.full_history_fp, JSON.stringify(full_history, null, 4), 'utf8');
         } catch (err) {
-            console.error(`Error reading ${this.name}'s full history file: ${err.message}`);
+            console.error(`Could not write ${this.name}'s history file: ${err.message}. Keeping ${this.unarchived.length} turns to write later.`);
+            return false;
         }
+        this.archive.append(this.unarchived.splice(0));
+        return true;
     }
 
     add(name, content) {
@@ -130,8 +182,7 @@ export class History {
             console.warn(`No memory summary after ${this.failed_summaries} tries. ${this.pending.length} turns leave the conversation without one.`);
         }
         this.failed_summaries = 0;
-        const done = this.pending.splice(0);
-        await this.appendFullHistory(done);
+        this.appendFullHistory(this.pending.splice(0));
         if (this.agent.self_prompter) this.save(); // the agent saves after its own turns, and this ends after them
     }
 
@@ -141,6 +192,7 @@ export class History {
                 memory: this.memory,
                 // turns still waiting for a summary are saved as part of the conversation, and wait again after a restart
                 turns: [...this.pending, ...this.turns],
+                unarchived: this.unarchived,
                 self_prompting_state: this.agent.self_prompter.state,
                 self_prompt: this.agent.self_prompter.isStopped() ? null : this.agent.self_prompter.prompt,
                 // the timers that are running, with the time each was set at, so that a restart can start them again
@@ -163,6 +215,7 @@ export class History {
             const data = JSON.parse(readFileSync(this.memory_fp, 'utf8'));
             this.memory = data.memory || '';
             this.turns = data.turns || [];
+            this.unarchived = data.unarchived || [];
             console.log('Loaded memory:', this.memory);
             return data;
         } catch (error) {
@@ -171,9 +224,26 @@ export class History {
         }
     }
 
+    /** Starts the conversation over. The facts and the archive stay: they are what the agent knows, not what was said. */
     clear() {
         this.turns = [];
         this.pending = [];
         this.memory = '';
+    }
+
+    /**
+     * Passages from the archive that have to do with what is being said, for the prompt.
+     * @param {{role: string, content: any}[]} messages - the conversation. Its last few turns are what is looked for.
+     * @returns {string} empty if nothing fits.
+     */
+    recall(messages) {
+        const count = settings.recall_count ?? 4;
+        if (!(count > 0) || !messages) return '';
+        const said = messages.filter(turn => turn.role !== 'system' && typeof turn.content === 'string').slice(-3);
+        // without the command blocks, and without the speaker's name that leads a player's turn: it is in every
+        // turn they ever said, and would match them all
+        const query = said.map(turn => turn.content.replace(/```[\s\S]*?```/g, ' ').replace(/^[^\s:]{1,40}: /, '')).join(' ');
+        const passages = this.archive.search(query, { k: count, max_chars: settings.recall_max_chars ?? 2000 });
+        return Archive.format(passages, this.name);
     }
 }

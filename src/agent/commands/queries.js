@@ -3,6 +3,8 @@ import * as mc from '../../utils/mcdata.js';
 import { serverProxy } from '../mindserver_proxy.js';
 import { Vec3 } from 'vec3';
 import { resolveTarget, LOCATED } from './target.js';
+import { Archive } from '../memory/archive.js';
+import { FACT_CATEGORIES } from '../memory/facts.js';
 
 
 const pad = (str) => {
@@ -290,6 +292,34 @@ export const queryList = [
         description: "Get all available modes and their docs and see which are on/off.",
         perform: function (agent) {
             return agent.bot.modes.getDocs();
+        }
+    },
+    {
+        name: '!recall',
+        description: 'Search your older conversations, the ones no longer in front of you, for something said or done before. Use it when someone refers to something you do not find in your memory.',
+        params: {
+            'query': { type: 'string', description: 'What to look for: names, items, places, coordinates or words that were used.' },
+        },
+        perform: function (agent, query) {
+            const passages = agent.history.archive.search(query, { k: 6, max_chars: 3000 });
+            if (passages.length === 0) return `\nNothing in your older conversations matches "${query}".\n`;
+            return pad('FROM YOUR OLDER CONVERSATIONS (not current, things may have changed since)\n' + Archive.format(passages, agent.name));
+        }
+    },
+    {
+        name: '!remember',
+        description: 'Keep a lasting fact in your memory right away: who someone is, a place and its coordinates, a promise or standing instruction, work you are in the middle of. Use it when you are told to remember something, or learn something you must not lose. What you talk about is stored on its own later, so this is not needed for everything.',
+        params: {
+            'category': { type: 'string', description: `One of: ${FACT_CATEGORIES.join(', ')}.` },
+            'subject': { type: 'string', description: 'Who or what the fact is about, like a player name or "base".' },
+            'text': { type: 'string', description: 'The fact, in one short sentence, with coordinates if it is a place.' },
+        },
+        perform: function (agent, category, subject, text) {
+            const facts = agent.history.facts;
+            const added = facts.add({ category, subject, text });
+            if (added.error) return `\nNot remembered. ${added.error}\n`;
+            facts.save();
+            return `\nRemembered under ${category.trim().toLowerCase()}: ${subject}: ${text}\n`;
         }
     },
     {
