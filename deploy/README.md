@@ -21,6 +21,20 @@ as before and makes any other name log in with a password. The bot's name
 must not belong to a real Minecraft account; it joins without an account and
 sends `/login <password>` (`MC_JOIN_COMMAND` in `.env`).
 
+## The proxy
+
+ViaProxy stands between the bot and the server and only translates the game
+version. `viaproxy/` is created on the first start and is not in git. Two of
+its settings in `viaproxy/viaproxy.yml` differ from the defaults:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `frontend.online-mode` | `false` | The bot has no Minecraft account to verify. Only the bot can reach the proxy: its port is not published. |
+| `backend.address` | `host.docker.internal:25565` | The server on this host. |
+
+The server's own `online-mode=true` and whitelist stay as they are: the
+proxy does not weaken them.
+
 ## First start
 
 1. `./bot login` and paste a token from `claude setup-token`.
@@ -30,6 +44,12 @@ sends `/login <password>` (`MC_JOIN_COMMAND` in `.env`).
 3. Add `MC_JOIN_COMMAND=/login <password>` to `.env`, set `name` in
    `profile.json`, then `./bot up`.
 
+## Changing the bot
+
+`./bot test` runs the unit tests on the working copy. `./bot build` then
+`./bot restart` puts changed code into the running bot; `profile.json` and
+`settings.js` are mounted, so for those `./bot restart` is enough.
+
 ## Notes
 
 - Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
@@ -38,6 +58,10 @@ sends `/login <password>` (`MC_JOIN_COMMAND` in `.env`).
   apart from the one that talks. It runs behind the conversation, so a slower
   and better model costs no waiting. Delete `facts.json` to make the bot
   forget what it knows; `!clearChat` only starts the conversation over.
+- Game events: `proactive` in `settings.js` sets which events the bot reacts
+  to and how often (`preset`: `off`, `conservative` or `active`, with the
+  overrides listed in `src/agent/proactive.js`). It never prompts itself
+  while no player is online.
 - Mindcraft supports Minecraft up to 1.21.11. ViaProxy translates between
   that and the server's version, so a server upgrade needs a ViaProxy release
   that knows the new version (`docker compose pull viaproxy`).

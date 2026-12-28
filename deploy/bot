@@ -16,6 +16,7 @@ Usage: bot <command>
   status       Container state
   logs         Follow the bot log (Ctrl+C to leave)
   account      Open the proxy console to add or select the Minecraft account
+  test         Run the unit tests on the working copy, in the built image
 USAGE
 }
 
@@ -56,6 +57,16 @@ case "$cmd" in
     echo "Commands: account add microsoft | account list | account select <id>"
     echo "Leave with Ctrl+P then Ctrl+Q (Ctrl+C would stop the proxy)."
     docker attach "$(docker compose ps -q viaproxy)"
+    ;;
+  test)
+    # The image has Node 22 and the dependencies; the source comes from the
+    # working copy, so nothing needs installing on the host. IPv4 first, as
+    # in compose.yml: the tests reach a server that binds "localhost".
+    docker run --rm -e NODE_OPTIONS=--dns-result-order=ipv4first \
+      -v "$PWD/../src:/app/src:ro" -v "$PWD/../tests:/app/tests:ro" \
+      -v "$PWD/../profiles:/app/profiles:ro" -v "$PWD/../settings.js:/app/settings.js:ro" \
+      -v "$PWD/../package.json:/app/package.json:ro" \
+      mindcraft-base:local npm test
     ;;
   *)
     usage
