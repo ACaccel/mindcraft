@@ -52,15 +52,82 @@ export function toSinglePrompt(turns, system=null, stop_seq='***', model_nicknam
     return prompt;
 }
 
-function _getWords(text) {
-    return text.replace(/[^a-zA-Z ]/g, '').toLowerCase().split(' ');
+const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+/**
+ * The terms a text is found by: words and numbers in lower case, so a coordinate is found by its numbers, and for
+ * Chinese and Japanese, which have no spaces, every two characters that stand next to each other.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function tokenize(text) {
+    const tokens = [];
+    const runs = String(text).toLowerCase().match(/[a-z0-9_]+|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g) || [];
+    for (const run of runs) {
+        if (!CJK.test(run)) {
+            // a single letter says nothing. A single digit can be a coordinate
+            if (run.length > 1 || /\d/.test(run)) tokens.push(run);
+        } else if (run.length === 1) {
+            tokens.push(run);
+        } else {
+            for (let i = 0; i < run.length - 1; i++) tokens.push(run.substring(i, i + 2));
+        }
+    }
+    return tokens;
 }
 
+/** How often each token is in a text, each count scaled by the weight of its token. */
+function weightedTerms(tokens, weight) {
+    const terms = new Map();
+    for (const token of tokens) terms.set(token, (terms.get(token) || 0) + weight(token));
+    return terms;
+}
+
+function cosine(a, b) {
+    let dot = 0, norm_a = 0, norm_b = 0;
+    for (const [term, value] of a) {
+        norm_a += value * value;
+        dot += value * (b.get(term) || 0);
+    }
+    for (const value of b.values()) norm_b += value * value;
+    return dot === 0 ? 0 : dot / Math.sqrt(norm_a * norm_b);
+}
+
+/** How alike two texts are in their words, from 0 to 1. */
 export function wordOverlapScore(text1, text2) {
-    const words1 = _getWords(text1);
-    const words2 = _getWords(text2);
-    const intersection = words1.filter(word => words2.includes(word));
-    return intersection.length / (words1.length + words2.length - intersection.length);
+    const one = () => 1;
+    return cosine(weightedTerms(tokenize(text1), one), weightedTerms(tokenize(text2), one));
+}
+
+/**
+ * How much each of a set of texts has to do with a query, for when there is no embedding model. A token found in
+ * few of the texts counts for more: phrases like "幫我" are in most requests and say little about which is meant.
+ * @param {string} query
+ * @param {string[]} documents
+ * @returns {number[]} a score from 0 to 1 for each document, in the same order.
+ */
+export function similarityScores(query, documents) {
+    const tokenized = documents.map(tokenize);
+    const df = new Map();
+    for (const tokens of tokenized)
+        for (const token of new Set(tokens)) df.set(token, (df.get(token) || 0) + 1);
+    const idf = (token) => Math.log((documents.length + 1) / ((df.get(token) || 0) + 1)) + 1;
+    const asked = weightedTerms(tokenize(query), idf);
+    return tokenized.map(tokens => cosine(asked, weightedTerms(tokens, idf)));
+}
+
+const embedding_errors = new Set();
+
+/**
+ * Says that word overlap stands in for the embedding model. Several parts of the agent find this out for
+ * themselves, so each reason is only told once per process.
+ * @param {Error} error
+ */
+export function warnNoEmbeddings(error) {
+    const reason = error?.message ?? String(error);
+    if (embedding_errors.has(reason)) return;
+    embedding_errors.add(reason);
+    console.warn(`Error with embedding model, using word-overlap instead: ${reason}`);
 }
 
 // ensures stricter turn order and roles:

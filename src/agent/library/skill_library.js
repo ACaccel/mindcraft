@@ -1,6 +1,6 @@
 import { cosineSimilarity } from '../../utils/math.js';
 import { getSkillDocs, getSkillSignatures } from './index.js';
-import { wordOverlapScore } from '../../utils/text.js';
+import { similarityScores, warnNoEmbeddings } from '../../utils/text.js';
 
 export class SkillLibrary {
     constructor(agent,embedding_model) {
@@ -24,7 +24,7 @@ export class SkillLibrary {
                 });
                 await Promise.all(embeddingPromises);
             } catch (error) {
-                console.warn('Error with embedding model, using word-overlap instead.');
+                warnNoEmbeddings(error);
                 this.embedding_model = null;
             }
         }
@@ -51,10 +51,11 @@ export class SkillLibrary {
             }));
         }
         else if (!this.embedding_model) {
+            const scores = similarityScores(message, this.skill_docs.map(doc => doc.split('\n').slice(0, 2).join(' ')));
             skill_doc_similarities = this.skill_docs
-                .map(doc_key => ({
+                .map((doc_key, i) => ({
                     doc_key,
-                    similarity_score: wordOverlapScore(message, doc_key.split('\n').slice(0, 2).join(' '))
+                    similarity_score: scores[i]
                 }))
                 .sort((a, b) => b.similarity_score - a.similarity_score);
         }

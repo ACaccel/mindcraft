@@ -1,32 +1,11 @@
 import { readFileSync, readdirSync, existsSync, statSync } from 'fs';
 import path from 'path';
+import { tokenize } from '../../utils/text.js';
+
+export { tokenize };
 
 // how much of one turn is shown in a passage. Action output can run to thousands of characters
 const MAX_TURN_CHARS = 300;
-
-const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
-
-/**
- * The terms a text is found by: words and numbers in lower case, so a coordinate is found by its numbers, and for
- * Chinese and Japanese, which have no spaces, every two characters that stand next to each other.
- * @param {string} text
- * @returns {string[]}
- */
-export function tokenize(text) {
-    const tokens = [];
-    const runs = String(text).toLowerCase().match(/[a-z0-9_]+|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g) || [];
-    for (const run of runs) {
-        if (!CJK.test(run)) {
-            // a single letter says nothing. A single digit can be a coordinate
-            if (run.length > 1 || /\d/.test(run)) tokens.push(run);
-        } else if (run.length === 1) {
-            tokens.push(run);
-        } else {
-            for (let i = 0; i < run.length - 1; i++) tokens.push(run.substring(i, i + 2));
-        }
-    }
-    return tokens;
-}
 
 const stamp = (time) => {
     if (!Number.isFinite(time)) return 'earlier';

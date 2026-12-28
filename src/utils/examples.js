@@ -1,5 +1,5 @@
 import { cosineSimilarity } from './math.js';
-import { stringifyTurns, wordOverlapScore } from './text.js';
+import { stringifyTurns, similarityScores, warnNoEmbeddings } from './text.js';
 
 export class Examples {
     constructor(model, select_num=2) {
@@ -38,7 +38,7 @@ export class Examples {
             // Wait for all embeddings to complete
             await Promise.all(embeddingPromises);
         } catch (err) {
-            console.warn('Error with embedding model, using word-overlap instead.');
+            warnNoEmbeddings(err);
             this.model = null;
         }
     }
@@ -56,10 +56,9 @@ export class Examples {
             );
         }
         else {
-            this.examples.sort((a, b) => 
-                wordOverlapScore(turn_text, this.turnsToText(b)) -
-                wordOverlapScore(turn_text, this.turnsToText(a))
-            );
+            const scores = similarityScores(turn_text, this.examples.map(example => this.turnsToText(example)));
+            const score_of = new Map(this.examples.map((example, i) => [example, scores[i]]));
+            this.examples.sort((a, b) => score_of.get(b) - score_of.get(a));
         }
         let selected = this.examples.slice(0, this.select_num);
         return JSON.parse(JSON.stringify(selected)); // deep copy
