@@ -1,0 +1,65 @@
+# Mindcraft (acserver fork)
+
+A Minecraft bot driven by an LLM: mineflayer for the game, one model request per turn of the bot. This fork of
+`mindcraft-bots/mindcraft` adds the deployment in `deploy/` and the memory, turn and event layers listed below.
+
+## Rules
+
+- Push only to the `fork` remote (`ACaccel/mindcraft`). Never push to `origin`, which is upstream, and never open
+  a pull request against it. `gh pr create` targets the parent of a fork by default: pass `--repo ACaccel/mindcraft`.
+- `deploy/profile.json` and `deploy/settings.js` configure the live bot. Its prompts are Traditional Chinese.
+- `allow_insecure_coding` stays `false`: with it on, chat from players can make the bot write and run code.
+- A setting that is not in `src/mindcraft/public/settings_spec.json` is deleted before it reaches an agent. Add
+  every new setting there as well as to `settings.js` and `deploy/settings.js`.
+- `bots/<name>/` is the live bot's memory. Tests use their own names or a temporary folder; do not write there.
+
+## Commands
+
+Node 22 (the image's version). Without Node and dependencies on the host, use the image:
+
+```sh
+deploy/bot build      # once, and after changing dependencies
+deploy/bot test       # unit tests on the working copy
+```
+
+With them: `npm install`, then `npm test`. `npm run test:agent` needs a Minecraft world, see `tests/README.md`.
+
+`npx eslint src tests` reports about 210 errors that predate this fork's work. Do not add to them: compare the
+count for the files you touched before and after.
+
+`node tests/claude_code_cache.js` checks prompt caching with two real requests, billed to the signed-in Claude plan.
+
+## Map
+
+| Path | What |
+| --- | --- |
+| `src/agent/agent.js` | The agent: `handleMessage` (the response loop), `takeTurn`, `runCommands` |
+| `src/agent/history.js`, `src/agent/memory/` | Conversation window, compaction, facts, archive search |
+| `src/agent/proactive.js` | Game events that prompt the model, and their rate limits |
+| `src/agent/self_prompter.js` | The goal loop |
+| `src/agent/commands/` | Commands the model can use: `actions.js`, `queries.js` |
+| `src/agent/modes.js`, `reflexes.js`, `combat.js` | Behaviour that runs without the model |
+| `src/models/` | One file per model provider; `prompter.js` builds the prompts |
+| `profiles/defaults/` | Default prompts and examples; `deploy/profile.json` overrides them |
+| `src/mindcraft/` | MindServer: starts agent processes, hosts the web page |
+| `tests/unit/` | Unit tests, no game and no model |
+
+## Glossary
+
+- **Turn**: one model request and its response. Turns are taken one at a time, in the order they were asked for.
+- **Window**: the turns the model is given, at most `max_messages`.
+- **Compaction**: moving the oldest turns out of the window into memory. Runs behind the conversation.
+- **Fact**: a lasting memory entry, changed one at a time (`facts.json`).
+- **Summary**: the short account of recent events, rewritten at each compaction (`memory.json`).
+- **Archive**: every turn that left the window (`histories/`), searched by keyword for recall.
+- **Cache break**: `$CACHE_BREAK` in a prompt. What precedes it must be the same for every request.
+- **Chain**: several command blocks in one response, run in order until one fails.
+- **Event**: something in the game that prompts the model without anyone speaking, sent as an `(EVENT)` message.
+- **Goal**: a self-prompting loop. A goal the bot starts on an idle event has a budget and ends on its own.
+- **Mode**: an automatic behaviour that reacts to the game every tick, without the model.
+
+## More
+
+- `deploy/README.md`: how the live bot is run and how it joins the server.
+- `tests/README.md`: the three kinds of tests.
+- `tests/challenges/AGENTS.md`: rules for work on the challenge suite.
