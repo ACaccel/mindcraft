@@ -23,6 +23,14 @@ export function isBuiltName(name) {
     return BUILT_NAMES.has(name) || BUILT_PATTERNS.some(pattern => pattern.test(name));
 }
 
+// what only makes a way through: stairs and ladders run down mines as well as through houses. They do not make
+// the rock round them a build, or a bot could not go on digging the passage it is in, but no path breaks them
+const PASSAGE_PATTERNS = [/_stairs$/, /^ladder$/];
+
+export function isPassageName(name) {
+    return PASSAGE_PATTERNS.some(pattern => pattern.test(name));
+}
+
 const CELL = 4; // columns are grouped in squares of this many blocks
 const MIN_BLOCKS = 4; // fewer built blocks in a square are a stray block, not a build
 const BELOW = 5; // how far under the lowest built block the ground is left alone
@@ -45,6 +53,24 @@ export class BuiltAreas {
         this.scanned_from = null;
         this.refused = 0; // how often breaking a block was held back, for the skills to say so
         this.permit_until = 0; // until when builds may be broken: a player said so, for one action
+        this.own = new Map(); // where the bot itself placed a block since it started, and which kind of block
+        this.asked = null; // the one block being collected right now, which was judged when it was picked
+    }
+
+    /** Notes a block the bot has just placed. Nothing is noted when the placing left the cell empty. */
+    markOwn(block) {
+        if (!block?.position || block.boundingBox !== 'block') return;
+        this.own.set(String(block.position), block.name);
+    }
+
+    /** Whether the bot placed this block. A block of another kind standing there now is somebody else's. */
+    isOwn(block) {
+        const key = String(block.position);
+        const name = this.own.get(key);
+        if (name === undefined) return false;
+        if (name === block.name) return true;
+        this.own.delete(key);
+        return false;
     }
 
     /** Looks again when the last look is old or was made from somewhere else. */
@@ -58,7 +84,7 @@ export class BuiltAreas {
         this.scanned_at = now;
         this.scanned_from = { x: pos.x, z: pos.z };
         if (!this.ids)
-            this.ids = (bot.registry?.blocksArray ?? []).filter(block => isBuiltName(block.name)).map(block => block.id);
+            this.ids = (bot.registry?.blocksArray ?? []).filter(block => isBuiltName(block.name) && !isPassageName(block.name)).map(block => block.id);
         let found = [];
         try {
             found = bot.findBlocks({ matching: this.ids, maxDistance: SCAN_RANGE, count: SCAN_COUNT });
@@ -125,11 +151,18 @@ export function builtAreas(bot) {
     return bot.built_areas ?? (bot.built_areas = new BuiltAreas(bot));
 }
 
-/** Whether this block may not be broken on the way to something else. Plants and other blocks one walks through are never held back. */
-export function isProtected(bot, block) {
+/**
+ * Whether this block may not be broken. Plants and other blocks one walks through are never held back.
+ * @param {boolean} in_the_way true when the block would be broken only to get past it: then stairs and ladders are
+ * left standing wherever they are, since breaking the way through is never the way on.
+ */
+export function isProtected(bot, block, in_the_way = false) {
     if (settings.protect_builds === false || !block || block.boundingBox !== 'block' || !block.position) return false;
     const areas = builtAreas(bot);
-    if (areas.permitted() || !areas.covers(block.position)) return false;
+    if (areas.permitted() || areas.asked === String(block.position)) return false;
+    // what the bot placed it may take up again, but a path still does not dig through a build it made
+    if (!in_the_way && areas.isOwn(block)) return false;
+    if (!(in_the_way && isPassageName(block.name ?? '')) && !areas.covers(block.position)) return false;
     areas.refused++;
     return true;
 }
@@ -140,6 +173,6 @@ export function guardPathfinder(pf) {
     if (proto.safeToBreakAnywhere) return;
     proto.safeToBreakAnywhere = proto.safeToBreak;
     proto.safeToBreak = function (block, ...rest) {
-        return this.safeToBreakAnywhere(block, ...rest) && !isProtected(this.bot, block);
+        return this.safeToBreakAnywhere(block, ...rest) && !isProtected(this.bot, block, true);
     };
 }

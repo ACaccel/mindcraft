@@ -213,6 +213,32 @@ export const tests = [
         }
     },
     {
+        name: 'a block the bot placed inside a build can be collected again, in survival',
+        run: async ({ bot, at, fill, teleport, gamemode, give, block, count }) => {
+            await fill(4, 0, 4, 10, 0, 10, 'oak_planks');
+            await teleport(7, 1, 7);
+            await gamemode('survival');
+            await give('crafting_table', 1);
+            await give('iron_axe');
+            agent_settings.protect_builds = true;
+            delete bot.built_areas;
+            try {
+                const p = at(8, 1, 8);
+                assert.equal(await skills.placeBlock(bot, 'crafting_table', p.x, p.y, p.z), true, bot.output);
+                bot.output = '';
+                assert.equal(await skills.collectBlock(bot, 'crafting_table', 1), true, bot.output);
+                assert.equal(block(8, 1, 8).name, 'air');
+                assert.equal(count('crafting_table'), 1);
+                bot.output = '';
+                assert.equal(await skills.collectBlock(bot, 'oak_planks', 1), false, bot.output);
+                assert.match(bot.output, /Left \d+ oak_planks alone/);
+            } finally {
+                agent_settings.protect_builds = false;
+                delete bot.built_areas;
+            }
+        }
+    },
+    {
         name: 'scanBlocks lists blocks and maps them with their states',
         run: async ({ bot, at, command, expectBlock }) => {
             const a = at(1, 0, 1);

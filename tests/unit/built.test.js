@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isBuiltName, cellsFrom, BuiltAreas, isProtected, guardPathfinder } from '../../src/agent/library/built.js';
+import { isBuiltName, isPassageName, cellsFrom, BuiltAreas, isProtected, guardPathfinder } from '../../src/agent/library/built.js';
 
 const at = (x, y, z) => ({ x, y, z });
 const fakeBot = (blocks) => ({
@@ -113,4 +113,33 @@ test('allowBuildBreaking needs a player who is online, and its leave ends with t
     } finally {
         console.log = quiet;
     }
+});
+
+test('stairs and ladders do not make the rock round them a build, but are not broken to get past', () => {
+    assert.equal(isPassageName('cobblestone_stairs'), true);
+    assert.equal(isPassageName('ladder'), true);
+    assert.equal(isPassageName('cobblestone'), false);
+    const bot = fakeBot([]);
+    bot.registry.blocksArray.push({ id: 3, name: 'cobblestone_stairs' }, { id: 4, name: 'ladder' });
+    const areas = new BuiltAreas(bot);
+    areas.refresh();
+    assert.deepEqual(areas.ids, [1], 'only the planks are looked for');
+    const step = { name: 'cobblestone_stairs', boundingBox: 'block', position: at(1, 30, 1) };
+    assert.equal(isProtected(bot, step, true), true, 'a path does not dig through a step');
+    assert.equal(isProtected(bot, step), false, 'the step itself can be taken up');
+    assert.equal(isProtected(bot, { name: 'stone', boundingBox: 'block', position: at(1, 29, 1) }, true), false, 'the rock under it');
+});
+
+test('a block the bot put down for itself can be taken back inside a build', () => {
+    const bot = fakeBot(floor);
+    const table = { name: 'crafting_table', boundingBox: 'block', position: { x: 1, y: 65, z: 1, toString: () => '(1, 65, 1)' } };
+    assert.equal(isProtected(bot, table), true);
+    bot.built_areas.markOwn(table);
+    assert.equal(isProtected(bot, table), false);
+    assert.equal(isProtected(bot, table, true), true, 'a path still does not dig through it');
+    // a player's block standing there later is not the bot's
+    assert.equal(isProtected(bot, { ...table, name: 'oak_planks' }), true);
+    assert.equal(isProtected(bot, table), true, 'and the note is gone');
+    bot.built_areas.markOwn({ name: 'air', boundingBox: 'empty', position: table.position });
+    assert.equal(bot.built_areas.own.size, 0, 'a failed placing notes nothing');
 });

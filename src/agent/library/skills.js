@@ -2234,7 +2234,8 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
         if (nearRecentDeath(bot, block.position)) { left_for_death.add(block.position.toString()); return false; }
         if (isProtected(bot, block)) { left_in_builds.add(block.position.toString()); return false; }
         if (danger(block) > 0 && !plugItem(block.position)) return false;
-        return movements.safeToBreak(block, true);
+        // builds were judged above, as something asked for and not as something in the way
+        return (movements.safeToBreakAnywhere ?? movements.safeToBreak).call(movements, block, true);
     };
     // searching 64 blocks around takes half a second when there are few of the blocks, so the nearest are looked up
     // once and used up, each judged again as the world is when its turn comes
@@ -2410,6 +2411,9 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
             break;
         }
         const block = blocks[0];
+        // judged above as something asked for: the path search and the collecting itself must not take it for
+        // something in the way, or what the bot placed inside a build could not be taken up again
+        builtAreas(bot).asked = String(block.position);
         cmark('find');
         if (lying() >= 6 || (lying() > 0 && pending[0].position.distanceTo(block.position) > 6)) {
             await fetchLying();
@@ -2631,6 +2635,7 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
             await pickupNearbyItems(bot);
         } catch (err) { /* out of reach, leave them */ }
     }
+    builtAreas(bot).asked = null;
     if (!bot.interrupt_code) await sowBare(); // (y2b) with the seed the last round brought in
     // the request is over: the reserve lasts a minute more, for the next request, and not the five
     // minutes a long request may need. a bot with nothing but what it collected can then build with it again
@@ -2976,6 +2981,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
                 }
                 bot.setControlState('jump', false);
                 if (placed_under || bot.blockAt(target_dest)?.name === blockType) {
+                    builtAreas(bot).markOwn(bot.blockAt(target_dest));
                     log(bot, `Placed ${blockType} at ${target_dest}, under your feet: there was no room to step back.`);
                     await new Promise(resolve => setTimeout(resolve, 200));
                     return true;
@@ -3022,6 +3028,11 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         const left = bot.inventory.findInventoryItem(item_name) ? '' : ` You have no ${item_name} left.`;
         log(bot, `Failed to place ${blockType} at ${target_dest}: ${err.message}.${left}`);
         return false;
+    }
+    finally {
+        // the cell was free: what stands in it now the bot put there, and may take up again wherever that is,
+        // a crafting table in somebody's house or a step it placed the wrong way round
+        builtAreas(bot).markOwn(bot.blockAt(target_dest));
     }
 }
 
@@ -4811,7 +4822,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         if (!block || isLiquid(block)) return false;
         if (sides.some(side => isLiquid(bot.blockAt(position.plus(side))))) return false;
         if (block.boundingBox !== 'block') return true;
-        if (isProtected(bot, block)) { in_build = true; return false; }
+        if (isProtected(bot, block, true)) { in_build = true; return false; }
         if (!block.diggable || block.hardness < 0 || block.hardness > 10) return false; // bedrock, obsidian in the way
         const types = held_types();
         if (!block.harvestTools || types.some(type => block.harvestTools[type])) return true;
@@ -5548,7 +5559,7 @@ function canDigBunker(bot) {
     const b1 = bot.blockAt(d1), b2 = bot.blockAt(d2);
     if (!b1 || !b2 || b1.boundingBox !== 'block' || b2.boundingBox !== 'block') return false;
     if (!b1.diggable || !b2.diggable || bot.digTime(b1) >= 1000 || bot.digTime(b2) >= 1000) return false;
-    if (isProtected(bot, b1) || isProtected(bot, b2)) return false; // not through somebody's floor
+    if (isProtected(bot, b1, true) || isProtected(bot, b2, true)) return false; // not through somebody's floor
     // avoid falling blocks (sand/gravel) that would suffocate when capped or collapse walls
     if (/sand|gravel|concrete_powder/.test(b1.name) || /sand|gravel|concrete_powder/.test(b2.name)) return false;
     if (!solidAt(bot, d3)) return false;
