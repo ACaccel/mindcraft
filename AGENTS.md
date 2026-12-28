@@ -20,6 +20,7 @@ Node 22 (the image's version). Without Node and dependencies on the host, use th
 ```sh
 deploy/bot build      # once, and after changing dependencies
 deploy/bot test       # unit tests on the working copy
+deploy/bot eval       # behaviour scenarios against the real models; costs requests, see tests/eval/run.js
 ```
 
 With them: `npm install`, then `npm test`. `npm run test:agent` needs a Minecraft world, see `tests/README.md`.

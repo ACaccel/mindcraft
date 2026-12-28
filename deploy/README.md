@@ -98,6 +98,10 @@ proxy does not weaken them.
   if needed. A top half needs a block above or beside the spot.
 - Code docs: `relevant_docs_count` is `-1`, so generated code is written with
   the docs of every skill; they sit in the cached part of the prompt.
+- Behaviour scenarios: `./bot eval` starts a throwaway server and runs `tests/eval/scenarios.js` against the
+  real models of `profile.json`: a scripted player speaks and points, the world is checked, and transcripts
+  and token use go to `results/eval/`. It costs model requests, and one run is a sample, not a verdict:
+  `--repeat n` runs each scenario n times, `--filter text` picks some, `./bot eval stop` removes the server.
 - Usage: every model request is noted in `bots/<name>/usage.jsonl` with what it was for and its tokens;
   `./bot usage [hours]` sums it.
 - Nobody online: when no human player has been on the server for `pause_when_alone_secs` (300 here, `0`

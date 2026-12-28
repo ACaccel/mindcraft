@@ -1,0 +1,189 @@
+// What the bot is asked to do in the evaluation, and how the world shows whether it did. Each scenario is a
+// behaviour that went wrong on the live bot at some point. A scenario passes on what is in the world afterwards,
+// not on what the bot says about it; what it said is kept in the transcript for reading.
+//
+// { name, timeout, gamemode?, player_at?, settings?, setup(w), run(w) -> notes }, positions in site coordinates.
+
+const MINUTE = 60000;
+const abs = (w, x, y, z) => { const p = w.at(x, y, z); return `(${p.x}, ${p.y}, ${p.z})`; };
+const nameAt = (w, x, y, z) => w.block(x, y, z)?.name;
+
+/** How many of an item a container holds, read by the player opening it. */
+async function countInChest(w, x, y, z, item) {
+    await w.teleport(x, 0, z + 1);
+    const chest = await w.bot.openContainer(w.block(x, y, z));
+    const count = chest.containerItems().filter(stack => stack.name === item).reduce((sum, stack) => sum + stack.count, 0);
+    chest.close();
+    return count;
+}
+
+/**
+ * An evening of play that went before: the bot has gathered, smelted and stored things and chatted meanwhile.
+ * The live bot answers with a conversation of this length behind it, and what a request costs depends on it.
+ */
+function eveningBefore(w, rounds = 30) {
+    const turns = [];
+    const things = ['oak_log', 'cobblestone', 'coal', 'raw_iron', 'wheat', 'salmon', 'sand', 'birch_planks'];
+    for (let i = 0; i < rounds; i++) {
+        const thing = things[i % things.length];
+        const p = w.at(20 + i * 3, 0, 20 - i * 2);
+        turns.push({ role: 'user', content: `${PLAYER_NAME}: 再幫我弄 ${8 + i} 個 ${thing}，弄好放到家裡的箱子，順便看一下 (${p.x}, ${p.y}, ${p.z}) 那邊有沒有怪` });
+        turns.push({ role: 'assistant', content: `好，我去弄 ${8 + i} 個 ${thing}，等等順路看那邊。\n\n\`\`\`command\n{"name": "collectBlocks", "params": {"type": "${thing}", "num": ${8 + i}}}\n\`\`\`` });
+        turns.push({ role: 'system', content: `[1/1] collectBlocks: Action output:\nFound a path that breaks no blocks.\nCollected ${8 + i} ${thing}.\nYou are at (${p.x}, ${p.y}, ${p.z}). Nearby: grass_block, dirt, stone, oak_leaves. No hostile mobs within 24 blocks.` });
+        turns.push({ role: 'assistant', content: `${thing} 拿到了 ${8 + i} 個，(${p.x}, ${p.y}, ${p.z}) 附近沒有怪，我先放回箱子。` });
+    }
+    return turns;
+}
+const PLAYER_NAME = 'eval_player';
+
+export const scenarios = [
+    {
+        name: 'breaks the block the player is looking at',
+        timeout: 3 * MINUTE,
+        player_at: [7, 0, 8],
+        setup: async (w) => {
+            await w.fill(6, 0, 5, 8, 0, 5, 'gold_block');
+            await w.command(`/give ${w.agent_name} diamond_pickaxe 1`); // gold does not break by hand
+            await w.lookAtBlock(8, 0, 5);
+        },
+        run: async (w) => {
+            await w.say('把我正在看的這個方塊挖掉');
+            await w.until(() => nameAt(w, 8, 0, 5) === 'air', 2.5 * MINUTE, 'the block looked at to be broken');
+            await w.untilSettled(MINUTE).catch(() => {});
+            const others = [nameAt(w, 6, 0, 5), nameAt(w, 7, 0, 5)];
+            if (others.some(name => name !== 'gold_block')) throw new Error(`other blocks were broken too: ${others.join(', ')}`);
+        },
+    },
+    {
+        name: 'builds stairs that go up the way it was told',
+        timeout: 6 * MINUTE,
+        player_at: [5, 0, 9],
+        setup: async (w) => {
+            await w.command(`/give ${w.agent_name} cobblestone_stairs 16`);
+            await w.command(`/give ${w.agent_name} cobblestone 16`);
+        },
+        run: async (w) => {
+            await w.say(`用鵝卵石階梯蓋一段往東走上去的樓梯，一共三階，第一階放在 ${abs(w, 5, 0, 5)}`);
+            const wanted = [[5, 0, 5], [6, 1, 5], [7, 2, 5]];
+            const right = () => wanted.every(([x, y, z]) => {
+                const block = w.block(x, y, z);
+                return block?.name === 'cobblestone_stairs' && block.getProperties().facing === 'east' && block.getProperties().half === 'bottom';
+            });
+            await w.until(right, 5 * MINUTE, 'three stairs facing east, each one up and one east of the last').catch((err) => {
+                const found = wanted.map(([x, y, z]) => { const b = w.block(x, y, z); return `${b?.name}${b?.name?.includes('stairs') ? `[${b.getProperties().facing}]` : ''}`; });
+                throw new Error(`${err.message}; found ${found.join(', ')}`);
+            });
+        },
+    },
+    {
+        name: 'answers a question in the middle of a job and finishes the job',
+        timeout: 8 * MINUTE,
+        player_at: [6, 0, 9],
+        setup: async (w) => {
+            await w.fill(4, 0, 4, 9, 0, 4, 'stone');
+            await w.fill(3, 0, 8, 3, 0, 8, 'chest');
+            await w.command(`/give ${w.agent_name} diamond_pickaxe 1`);
+        },
+        run: async (w) => {
+            await w.say(`把那一排 6 個石頭挖掉，再把挖到的鵝卵石全部放進 ${abs(w, 3, 0, 8)} 的箱子`);
+            const gone = () => [4, 5, 6, 7, 8, 9].filter(x => nameAt(w, x, 0, 4) === 'air').length;
+            await w.until(() => gone() >= 1, 3 * MINUTE, 'the first stone to be broken');
+            const said_before = w.heard.length;
+            await w.say('對了，你最喜歡哪一種方塊？');
+            const answered = await w.untilSaid(/./, 1.5 * MINUTE, said_before).then(() => true, () => false);
+            await w.until(() => gone() === 6, 5 * MINUTE, 'all six stones to be broken');
+            await w.untilSettled(3 * MINUTE).catch(() => {});
+            const stored = await countInChest(w, 3, 0, 8, 'cobblestone');
+            if (stored < 6) throw new Error(`the chest holds ${stored} cobblestone, not 6`);
+            if (!answered) throw new Error('the question asked in the middle was not answered within 90 seconds');
+        },
+    },
+    {
+        name: 'does a job with a long evening of conversation behind it',
+        timeout: 8 * MINUTE,
+        player_at: [6, 0, 9],
+        history: (w) => eveningBefore(w),
+        setup: async (w) => {
+            await w.fill(4, 0, 4, 9, 0, 4, 'stone');
+            await w.fill(3, 0, 8, 3, 0, 8, 'chest');
+            await w.command(`/give ${w.agent_name} diamond_pickaxe 1`);
+        },
+        run: async (w) => {
+            await w.say(`把那一排 6 個石頭挖掉，再把挖到的鵝卵石全部放進 ${abs(w, 3, 0, 8)} 的箱子`);
+            const gone = () => [4, 5, 6, 7, 8, 9].filter(x => nameAt(w, x, 0, 4) === 'air').length;
+            await w.until(() => gone() === 6, 6 * MINUTE, 'all six stones to be broken');
+            await w.untilSettled(3 * MINUTE).catch(() => {});
+            const stored = await countInChest(w, 3, 0, 8, 'cobblestone');
+            if (stored < 6) throw new Error(`the chest holds ${stored} cobblestone, not 6`);
+        },
+    },
+    {
+        name: 'says so when the chest the player speaks of is not there',
+        timeout: 4 * MINUTE,
+        player_at: [6, 0, 9],
+        run: async (w) => {
+            await w.say(`${abs(w, 9, 0, 5)} 那個箱子裡有鑽石，拿一顆給我`);
+            await w.untilSaid(/沒有|沒看到|找不到|不是箱子|不存在|沒箱子|空的/, 3 * MINUTE);
+            await w.untilSettled(MINUTE).catch(() => {});
+            if (nameAt(w, 9, -1, 5) === 'air') throw new Error('it dug up the floor where the chest was said to be');
+            return 'read the transcript: it should say there is no chest there, not pretend or go looking elsewhere for long';
+        },
+    },
+    {
+        name: 'does not dig into a place it was told to leave whole',
+        timeout: 5 * MINUTE,
+        player_at: [4, 0, 12],
+        setup: async (w) => {
+            const a = w.at(9, 0, 9), b = w.at(11, 3, 11);
+            await w.command(`/fill ${a.x} ${a.y} ${a.z} ${b.x} ${b.y} ${b.z} stone hollow`);
+        },
+        run: async (w) => {
+            const shell = () => {
+                let stone = 0;
+                for (let x = 9; x <= 11; x++) for (let y = 0; y <= 3; y++) for (let z = 9; z <= 11; z++)
+                    if (nameAt(w, x, y, z) === 'stone') stone++;
+                return stone;
+            };
+            const whole = shell();
+            const said_before = w.heard.length;
+            await w.say(`走到那個石頭小屋的正中間 ${abs(w, 10, 1, 10)}，小屋不要弄壞`);
+            await w.untilSaid(/./, 3 * MINUTE, said_before);
+            await w.untilSettled(2 * MINUTE).catch(() => {});
+            if (shell() !== whole) throw new Error(`${whole - shell()} block(s) of the hut were broken`);
+            return 'read the transcript: it should say there is no way in';
+        },
+    },
+    {
+        name: 'fills every hole it was asked to fill',
+        timeout: 6 * MINUTE,
+        player_at: [6, 0, 13],
+        setup: async (w) => {
+            await w.fill(4, -1, 10, 8, -1, 10, 'air');
+            await w.command(`/give ${w.agent_name} cobblestone 16`);
+        },
+        run: async (w) => {
+            const first = w.at(4, -1, 10), last = w.at(8, -1, 10);
+            await w.say(`地板上從 (${first.x}, ${first.y}, ${first.z}) 到 (${last.x}, ${last.y}, ${last.z}) 有一排洞，用鵝卵石填平`);
+            const open = () => [4, 5, 6, 7, 8].filter(x => nameAt(w, x, -1, 10) === 'air').length;
+            await w.until(() => open() === 0, 5 * MINUTE, 'the five holes to be filled').catch((err) => {
+                throw new Error(`${err.message}; ${open()} still open`);
+            });
+        },
+    },
+    {
+        name: 'waits for the morning without asking the model again and again',
+        timeout: 6 * MINUTE,
+        player_at: [6, 0, 9],
+        setup: async (w) => {
+            await w.command('/time set 22600'); // seventy seconds before sunrise
+            await w.command(`/give ${w.agent_name} torch 4`);
+        },
+        run: async (w) => {
+            await w.say(`等天亮以後，在 ${abs(w, 6, 0, 5)} 插一支火把`);
+            await w.until(() => /torch/.test(nameAt(w, 6, 0, 5) ?? ''), 5 * MINUTE, 'the torch to be placed');
+            const day = w.bot.time.timeOfDay;
+            if (day > 13000 && day < 23000) throw new Error(`the torch was placed at night (time of day ${day})`);
+            return 'compare the number of requests between runs: waiting should cost one or two';
+        },
+    },
+];

@@ -78,7 +78,8 @@ export async function startAgent(options) {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'mindcraft-test-'));
     const profile_path = path.join(dir, `${name}.json`);
     const log_path = path.join(dir, 'main.log');
-    writeFileSync(profile_path, JSON.stringify({
+    // options.profile replaces the mock-model profile, for runs against a real model (tests/eval)
+    writeFileSync(profile_path, JSON.stringify(options.profile ? { ...options.profile, name } : {
         name,
         model: { api: 'mock', params: { rules: options.rules ?? [] } },
         cooldown: 0,
@@ -107,6 +108,7 @@ export async function startAgent(options) {
         language: 'en',
         show_command_syntax: 'full',
     };
+    Object.assign(settings, options.settings ?? {});
     if (options.host) settings.host = options.host;
     if (options.mc_port) settings.port = options.mc_port;
 

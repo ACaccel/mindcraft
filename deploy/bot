@@ -17,6 +17,8 @@ Usage: bot <command>
   logs         Follow the bot log (Ctrl+C to leave)
   account      Open the proxy console to add or select the Minecraft account
   test         Run the unit tests on the working copy, in the built image
+  eval [args]  Run the behaviour scenarios against the real models (costs requests);
+               --filter text, --repeat n, or "stop" to remove its server
   usage [h]    What the model requests of the last h hours (default 24) cost, by purpose
 USAGE
 }
@@ -68,6 +70,38 @@ case "$cmd" in
       -v "$PWD/../profiles:/app/profiles:ro" -v "$PWD/../settings.js:/app/settings.js:ro" \
       -v "$PWD/../package.json:/app/package.json:ro" \
       mindcraft-base:local npm test
+    ;;
+  eval)
+    # Scripted scenarios against the real models of profile.json, on a throwaway server that is started here and
+    # kept for the next run ("eval stop" removes it). Every run costs model requests on the Claude plan.
+    if [[ "${2:-}" == "stop" ]]; then
+      docker rm -f mindcraft-eval-server >/dev/null 2>&1 || true
+      docker network rm mindcraft-eval >/dev/null 2>&1 || true
+      exit 0
+    fi
+    [[ -f .env ]] || { echo "Run ./bot login first." >&2; exit 1; }
+    docker network inspect mindcraft-eval >/dev/null 2>&1 || docker network create mindcraft-eval >/dev/null
+    if ! docker ps --format '{{.Names}}' | grep -qx mindcraft-eval-server; then
+      docker rm -f mindcraft-eval-server >/dev/null 2>&1 || true
+      docker run -d --name mindcraft-eval-server --network mindcraft-eval -e EULA=TRUE -e VERSION=1.21.6 \
+        -e TYPE=VANILLA -e ONLINE_MODE=FALSE -e MEMORY=1500M -e SPAWN_PROTECTION=0 -e DIFFICULTY=peaceful \
+        -e VIEW_DISTANCE=6 itzg/minecraft-server:latest >/dev/null
+      echo "Starting the evaluation server..."
+      until docker logs mindcraft-eval-server 2>&1 | grep -q "RCON running"; do sleep 3; done
+      docker exec mindcraft-eval-server rcon-cli op eval_player >/dev/null
+    fi
+    mkdir -p ../results/eval ../results/eval-bots
+    cp ../bots/*.js ../results/eval-bots/ # the code templates the agent reads from its bots folder
+    token="$(grep '^CLAUDE_CODE_OAUTH_TOKEN=' .env | cut -d= -f2-)"
+    shift
+    CLAUDE_CODE_OAUTH_TOKEN="$token" docker run --rm --network mindcraft-eval \
+      -e CLAUDE_CODE_OAUTH_TOKEN -e NODE_OPTIONS=--dns-result-order=ipv4first \
+      -v "$PWD/../src:/app/src:ro" -v "$PWD/../tests:/app/tests:ro" -v "$PWD/../profiles:/app/profiles:ro" \
+      -v "$PWD/../settings.js:/app/settings.js:ro" -v "$PWD/../package.json:/app/package.json:ro" \
+      -v "$PWD/../main.js:/app/main.js:ro" -v "$PWD/profile.json:/eval/profile.json:ro" \
+      -v "$PWD/../results/eval:/app/results/eval" -v "$PWD/../results/eval-bots:/app/bots" \
+      mindcraft-acserver:local node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
+      --profile /eval/profile.json --out /app/results/eval "$@"
     ;;
   usage)
     # the log is written by the bot for every model request that reports its token use
