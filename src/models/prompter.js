@@ -216,15 +216,13 @@ export class Prompter {
         this.last_prompt_time = Date.now();
     }
 
+    /**
+     * Asks the model for the agent's next turn. One at a time: the agent takes its turns in order (Agent.takeTurn),
+     * so a response is never thrown away for a message that came in while it was written.
+     */
     async promptConvo(messages) {
-        this.most_recent_msg_time = Date.now();
-        let current_msg_time = this.most_recent_msg_time;
-
         for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
             await this.checkCooldown();
-            if (current_msg_time !== this.most_recent_msg_time) {
-                return '';
-            }
 
             let prompt = this.profile.conversing;
             prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
@@ -244,11 +242,6 @@ export class Prompter {
             } catch (error) {
                 console.error('Error during message generation or file writing:', error);
                 continue;
-            }
-
-            if (current_msg_time !== this.most_recent_msg_time) {
-                console.warn(`${this.agent.name} received new message while generating, discarding old response.`);
-                return '';
             }
 
             if (generation?.includes('</think>')) {

@@ -101,6 +101,11 @@
         "description": "Number of examples to select to help prompt better LLM responses",
         "default": 2
     },
+    "max_chained_commands": {
+        "type": "number",
+        "description": "Commands the model may give in one response. They run one after another until one fails. 1 for one command per response.",
+        "default": 5
+    },
     "max_commands": {
         "type": "number",
         "description": "Maximum number of commands allowed in consecutive responses. -1 for no limit",

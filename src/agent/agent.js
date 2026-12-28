@@ -7,7 +7,7 @@ import { initModes } from './modes.js';
 import { initBot } from '../utils/mcdata.js';
 import { watchAggro, isHostile } from './library/mobs.js';
 import { installReflexes } from './reflexes.js';
-import { containsLegacyCommand, parseLegacyCommand, parseCommandBlock, formatCommand, commandExists, executeCommand, isAction, blacklistCommands } from './commands/index.js';
+import { containsLegacyCommand, parseLegacyCommand, parseCommandBlocks, maxChainedCommands, formatCommand, commandExists, executeCommand, executeCommandChecked, isAction, blacklistCommands } from './commands/index.js';
 import { ActionManager } from './action_manager.js';
 import { SelfPrompter } from './self_prompter.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
@@ -35,6 +35,11 @@ export class Agent {
         this.bot_interrupted_by = {};
         this.prompts_started = 0;
         this.prompts_finished = 0;
+        // turns are taken one at a time, in the order they were asked for (takeTurn). Messages are numbered as they
+        // enter the history, and answered_message is the last one that a turn had before it when it started
+        this.turns = Promise.resolve();
+        this.messages_added = 0;
+        this.answered_message = 0;
         // how often a player has spoken to the agent or run a command on it
         this.player_inputs = 0;
         // what players said within settings.listen_cooldown of each other, waiting to be answered together
@@ -307,61 +312,50 @@ export class Agent {
 
         // Handle other user messages
         await this.history.add(source, message);
+        const message_number = ++this.messages_added;
         this.history.save();
 
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
-            this.flushBotMessages();
-            let history = this.history.getHistory();
-            let res;
-            this.prompting++;
-            const prompt_number = ++this.prompts_started;
-            try {
-                res = await this.prompter.promptConvo(history);
-                this.prompts_finished = Math.max(this.prompts_finished, prompt_number);
-            } finally {
-                this.prompting--;
-            }
+            // a message that came in while another turn was being written was in front of the turn after that one,
+            // which answered it: asking again would get the answer twice
+            const turn = await this.takeTurn(() => i === 0 && this.answered_message >= message_number);
+            if (turn === null) break;
+            let res = turn.response;
 
             console.log(`${this.name} full response to ${source}: ""${res}""`);
 
             if (res.trim().length === 0) {
-                console.warn('no response')
+                console.warn('no response');
                 break; // empty response ends loop
             }
 
-            const command = parseCommandBlock(res);
+            const commands = parseCommandBlocks(res);
 
-            if (command) { // ends with a command block
-                res = res.substring(0, command.end); // everything after the command is ignored
+            if (commands.length > 0) { // ends with one or more command blocks
+                res = res.substring(0, commands[commands.length - 1].end); // everything after the last command is ignored
                 await this.history.add(this.name, res);
-                const pre_message = res.substring(0, command.start).trim();
+                const pre_message = res.substring(0, commands[0].start).trim();
 
-                if (command.error) {
+                if (commands[0].error) {
                     // a hallucinated command, bad JSON or wrong params: the model gets the error and tries again
-                    console.warn('Agent wrote a bad command:', command.error);
+                    console.warn('Agent wrote a bad command:', commands[0].error);
                     if (pre_message.length > 0)
                         this.routeResponse(source, pre_message);
-                    await this.history.add('system', command.error);
+                    await this.history.add('system', commands.length > 1 ? `${commands[0].error}\nNone of the ${commands.length} commands in your response were run.` : commands[0].error);
                     continue;
                 }
 
                 if (checkInterrupt()) break;
-                this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command.commandName));
 
-                this.routeResponse(source, pre_message, command);
-
-                let execute_res = await executeCommand(this, command);
-                const command_name = command.commandName;
-
-                console.log('Agent executed:', command_name, 'and got:', execute_res);
+                const ran = await this.runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs: turn.player_inputs });
                 used_command = true;
 
-                if (execute_res)
-                    await this.history.add('system', execute_res);
-                else
+                if (ran.report)
+                    await this.history.add('system', ran.report);
+                if (ran.ended)
                     break;
             }
             else { // conversation response
@@ -375,6 +369,106 @@ export class Agent {
         this.history.save();
 
         return used_command;
+    }
+
+    /**
+     * Asks the model for the agent's next turn, once the turns asked for before it are done. Several things prompt
+     * the agent on their own: players, timers, events, a goal, other bots. Taken at once, two turns were written
+     * from the same conversation without knowing of each other, and the older one was thrown away when it was
+     * done. In order, each is written with the one before it in the conversation, and all of them are used.
+     * @param {() => boolean} answered - asked when the turn comes up: true if it is not needed any more.
+     * @returns {Promise<{response: string, player_inputs: number} | null>} null if it was not needed. player_inputs
+     *   is how often players had spoken when the model was asked, to tell later whether one spoke since.
+     */
+    takeTurn(answered = () => false) {
+        const turn = this.turns.then(async () => {
+            if (answered()) return null;
+            this.flushBotMessages();
+            const history = this.history.getHistory();
+            const player_inputs = this.player_inputs;
+            this.answered_message = this.messages_added;
+            this.prompting++;
+            const prompt_number = ++this.prompts_started;
+            try {
+                const response = await this.prompter.promptConvo(history);
+                this.prompts_finished = Math.max(this.prompts_finished, prompt_number);
+                return { response, player_inputs };
+            } finally {
+                this.prompting--;
+            }
+        });
+        // the next turn waits for this one whether it failed or not
+        this.turns = turn.catch(() => {});
+        return turn;
+    }
+
+    /**
+     * Runs the commands of one response in order, until one does not do what it was for, something interrupts the
+     * agent or a player speaks: the commands after that were written for a state of things that no longer holds.
+     * @param {string} source - who the response answers.
+     * @param {Object[]} commands - from parseCommandBlocks, the first without an error.
+     * @param {string} pre_message - what the agent said before the commands.
+     * @param {{self_prompt: boolean, checkInterrupt: () => boolean, player_inputs: number}} state - of the turn.
+     * @returns {Promise<{report: string, ended: boolean}>} report is what the model is told: one command's output
+     *   as it is, several numbered, with the ones that were not run and why. ended when the commands were
+     *   interrupted, and whatever interrupted them goes on from here.
+     */
+    async runCommands(source, commands, pre_message, { self_prompt, checkInterrupt, player_inputs }) {
+        const max = maxChainedCommands();
+        const label = (i) => `[${i + 1}/${commands.length}] ${commands[i].commandName ? commands[i].commandName.substring(1) : 'unreadable command'}`;
+        const outputs = [];
+        let stopped = null; // why the commands after the last one run were not
+        let ended = false;
+        let i = 0;
+        for (; i < commands.length; i++) {
+            const command = commands[i];
+            if (i >= max) {
+                stopped = `at most ${max} commands are run from one response`;
+                break;
+            }
+            if (command.error) {
+                outputs.push(`${label(i)}: ${command.error}`);
+                stopped = 'the command before could not be read';
+                i++;
+                break;
+            }
+            if (i > 0 && (this.player_inputs !== player_inputs || this.player_messages.length > 0)) {
+                stopped = 'a player spoke in the meantime';
+                break;
+            }
+            if (i > 0 && checkInterrupt()) {
+                ended = true;
+                break;
+            }
+            // the action manager takes actions that start within a few milliseconds of each other for a loop that
+            // got out of hand. Commands that are done at once, like equipping an item, would look like one
+            if (i > 0) await new Promise(resolve => setTimeout(resolve, 50));
+
+            this.self_prompter.handleUserPromptedCmd(self_prompt, isAction(command.commandName));
+            this.routeResponse(source, i === 0 ? pre_message : '', command);
+
+            const { output, ok } = await executeCommandChecked(this, command);
+            console.log('Agent executed:', command.commandName, 'and got:', output);
+
+            if (!output) {
+                // an action that reports nothing was interrupted, and what interrupted it prompts the agent itself
+                ended = true;
+                break;
+            }
+            outputs.push(commands.length > 1 ? `${label(i)}: ${output.trim()}` : output);
+            if (!ok && i < commands.length - 1) {
+                stopped = 'the command before did not succeed';
+                i++;
+                break;
+            }
+        }
+
+        let report = outputs.join('\n');
+        if (i < commands.length && outputs.length > 0) {
+            const rest = commands.slice(i).map((_, j) => label(i + j)).join(', ');
+            report += `\nNot run: ${rest}, because ${ended ? 'you were interrupted' : stopped}. Decide again what to do from how things stand now.`;
+        }
+        return { report, ended };
     }
 
     /**

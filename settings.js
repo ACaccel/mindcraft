@@ -54,6 +54,7 @@ const settings = {
     "recall_max_chars": 2000, // the most text those passages may take together
     "num_examples": 2, // number of examples to give to the model
     "max_commands": -1, // max number of commands that can be used in consecutive responses. -1 for no limit
+    "max_chained_commands": 5, // commands the model may give in one response, run one after another until one fails. 1 for one command per response
     "show_command_syntax": "full", // "full", "shortened", or "none"
     "narrate_behavior": true, // chat simple automatic actions ('Picking up item!')
 

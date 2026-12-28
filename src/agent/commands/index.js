@@ -1,6 +1,7 @@
 import { getBlockId, getItemId } from "../../utils/mcdata.js";
 import { actionsList } from './actions.js';
 import { queryList } from './queries.js';
+import settings from '../settings.js';
 import { convertTarget, describeTargetType, TARGET_DOCS, TARGET_FIELDS } from './target.js';
 
 // Commands are kept by their name with a "!" in front, as players type them. The models write them without.
@@ -274,6 +275,12 @@ export function buildCommand(name, params = {}) {
 const FENCE = /```([^\n`]*)\n?([\s\S]*?)```/g;
 const COMMAND_LABEL = 'command';
 
+/** The most commands that run from one response: settings.max_chained_commands, 5 if it is not set. */
+export function maxChainedCommands() {
+    const max = settings.max_chained_commands ?? 5;
+    return Number.isInteger(max) && max >= 1 ? max : 1;
+}
+
 /**
  * Finds the command a model's response ends with: the last code block labeled "command". A block labeled
  * "json", or not labeled at all, also counts when its JSON names a command, since models fall back to those.
@@ -282,9 +289,20 @@ const COMMAND_LABEL = 'command';
  *   null when there is no command. start and end are where the block is in the message.
  */
 export function parseCommandBlock(message) {
+    const blocks = parseCommandBlocks(message);
+    return blocks.length > 0 ? blocks[blocks.length - 1] : null;
+}
+
+/**
+ * Finds every command in a model's response, in the order they are written: a response may give several to run
+ * one after another. Which blocks count is as for parseCommandBlock.
+ * @param {string} message - a response from a model.
+ * @returns {({start: number, end: number} & ({commandName: string, args: any[], params: Object} | {error: string}))[]}
+ */
+export function parseCommandBlocks(message) {
     if (typeof message !== 'string' || !message.includes('```'))
-        return null;
-    let found = null;
+        return [];
+    const blocks = [];
     for (const match of message.matchAll(FENCE)) {
         const label = match[1].trim().toLowerCase();
         const body = match[2].trim();
@@ -297,12 +315,12 @@ export function parseCommandBlock(message) {
             json = JSON.parse(body);
         } catch (err) {
             if (labeled)
-                found = { ...position, error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) };
+                blocks.push({ ...position, error: `The command block is not valid JSON (${err.message}). Write it like this:\n` + commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) });
             continue;
         }
         if (json === null || typeof json !== 'object' || Array.isArray(json)) {
             if (labeled)
-                found = { ...position, error: 'The command block must hold one JSON object, with a "name" and "params".' };
+                blocks.push({ ...position, error: 'The command block must hold one JSON object, with a "name" and "params".' });
             continue;
         }
         // other key names are common enough to accept
@@ -312,11 +330,11 @@ export function parseCommandBlock(message) {
             continue;
         // only models write these blocks, and some commands are for the people running the bot
         if (typeof name === 'string' && getCommand(name.trim())?.operatorOnly)
-            found = { ...position, error: `${withoutBang(name.trim())} can only be used by a player, not by you.` };
+            blocks.push({ ...position, error: `${withoutBang(name.trim())} can only be used by a player, not by you.` });
         else
-            found = { ...position, ...buildCommand(name, params) };
+            blocks.push({ ...position, ...buildCommand(name, params) });
     }
-    return found;
+    return blocks;
 }
 
 // JSON on one line, with the spaces people put in: {"name": "stats"}
@@ -436,6 +454,20 @@ export async function executeCommand(agent, command) {
 }
 
 /**
+ * Runs a command and says whether it did what it was for, so that a response with several commands can stop at
+ * the first that did not.
+ * @returns {Promise<{output: string | undefined, ok: boolean}>} ok is false for a command that could not be
+ *   read, an action that failed, threw, timed out or was interrupted. A query, and an action that reports
+ *   nothing of how it went, are ok.
+ */
+export async function executeCommandChecked(agent, command) {
+    agent.last_action_ok = undefined;
+    const output = await executeCommand(agent, command);
+    if (command.error) return { output, ok: false };
+    return { output, ok: agent.last_action_ok !== false };
+}
+
+/**
  * Every command the agent can use, described as data, for building a form for each one in the MindServer page.
  * @returns {{name: string, description: string, action: boolean,
  *   params: {name: string, type: string, description: string, optional: boolean, default?: any, domain?: Array}[]}[]}
@@ -461,7 +493,10 @@ export function getCommandDocs(agent) {
     let docs = `\n*COMMAND DOCS\nYou can use the following commands to perform actions and get information about the world.\n` +
         `To use a command, end your response with a code block labeled "command" that holds a JSON object with the command's name and params, like this:\n` +
         commandBlock('collectBlocks', { type: 'oak_log', num: 10 }) + '\n' +
-        `Leave out "params" for a command without any, and leave out an optional param to get its default. Use one command per response, at the very end of it: anything after it is ignored. ` +
+        `Leave out "params" for a command without any, and leave out an optional param to get its default. ` +
+        (maxChainedCommands() > 1
+            ? `A response usually ends with one command. When you already know the next steps and they do not depend on what the earlier ones report, you can write up to ${maxChainedCommands()} blocks one after another at the end of the response: they run in order, and if one fails or something interrupts you the rest are not run and you are told which. When you need to see a result before deciding, use one command and wait for it. Anything after the last block is ignored. `
+            : `Use one command per response, at the very end of it: anything after it is ignored. `) +
         `Only these blocks run commands. Writing a command's name in your message does nothing, so you can mention commands freely, ` +
         `but don't say you are doing something without the block. Never write the old form with an exclamation mark.\n` +
         TARGET_DOCS;

@@ -178,8 +178,8 @@ export class ActionManager {
                 TIMEOUT = this._startTimeout(timeout);
             }
 
-            // start the action
-            await actionFn();
+            // start the action. What it returns says how it went: false is a skill that could not do what it was for
+            const result = await actionFn();
 
             // mark action as finished + cleanup
             this.executing = false;
@@ -200,7 +200,7 @@ export class ActionManager {
             }
 
             // return action status report
-            return { success: true, message: output, interrupted, timedout };
+            return { success: true, message: output, interrupted, timedout, result };
         } catch (err) {
             this.executing = false;
             this.agent.bot.modes?.unPauseAll();
