@@ -27,7 +27,7 @@ const settings = {
     ],
 
     "load_memory": true, // load memory from previous session
-    "init_message": "You just logged in. Greet everyone briefly.", // sends to all on spawn
+    "init_message": "上線後和大家簡短的打聲招呼吧", // sends to all on spawn
     "only_chat_with": [], // users that the bots listen to and send general messages to. if empty it will chat publicly
 
     "speak": false,
