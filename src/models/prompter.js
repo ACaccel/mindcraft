@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync} from 'fs';
 import { Examples } from '../utils/examples.js';
 import { getCommandDocs, parseCommandBlock, parseLegacyCommand, containsLegacyCommand } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
-import { stringifyTurns } from '../utils/text.js';
+import { stringifyTurns, CACHE_BREAK } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
 import { promises as fs } from 'fs';
@@ -120,6 +120,7 @@ export class Prompter {
 
     async replaceStrings(prompt, messages, examples=null, to_summarize=[]) {
         prompt = prompt.replaceAll('$NAME', this.agent.name);
+        prompt = prompt.replaceAll('$CACHE_BREAK', CACHE_BREAK);
 
         if (prompt.includes('$STATS')) {
             let stats = await getCommand('!stats').perform(this.agent) + '\n';
@@ -176,6 +177,11 @@ export class Prompter {
         return prompt;
     }
 
+    /** The prompt as the model takes it: with the cache break if the model splits its prompt there, without if not. */
+    promptFor(model, prompt) {
+        return model.constructor.splits_prompt ? prompt : prompt.replaceAll(CACHE_BREAK, '\n');
+    }
+
     async checkCooldown() {
         let elapsed = Date.now() - this.last_prompt_time;
         if (elapsed < this.cooldown && this.cooldown > 0) {
@@ -196,7 +202,8 @@ export class Prompter {
 
             let prompt = this.profile.conversing;
             prompt = await this.replaceStrings(prompt, messages, this.convo_examples);
-            this.last_system_prompt = prompt; // kept for the MindServer page, which shows it as it was sent
+            this.last_system_prompt = prompt.replaceAll(CACHE_BREAK, '\n'); // kept for the MindServer page
+            prompt = this.promptFor(this.chat_model, prompt);
             let generation;
 
             try {
@@ -240,7 +247,7 @@ export class Prompter {
             await this.checkCooldown();
             prompt = this.profile.coding;
             prompt = await this.replaceStrings(prompt, messages, this.coding_examples);
-            resp = await this.code_model.sendRequest(messages, prompt);
+            resp = await this.code_model.sendRequest(messages, this.promptFor(this.code_model, prompt));
         } finally {
             // a request that throws left this set, and no code was written again until a restart
             this.awaiting_coding = false;
@@ -253,7 +260,7 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.saving_memory;
         prompt = await this.replaceStrings(prompt, null, null, to_summarize);
-        let resp = await this.chat_model.sendRequest([], prompt);
+        let resp = await this.chat_model.sendRequest([], this.promptFor(this.chat_model, prompt));
         await this._saveLog(prompt, to_summarize, resp, 'memSaving');
         if (resp?.includes('</think>')) {
             const [_, afterThink] = resp.split('</think>')
@@ -266,7 +273,7 @@ export class Prompter {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;
         prompt = await this.replaceStrings(prompt, messages);
-        return await this.vision_model.sendVisionRequest(messages, prompt, imageBuffer);
+        return await this.vision_model.sendVisionRequest(messages, this.promptFor(this.vision_model, prompt), imageBuffer);
     }
 
     async _saveLog(prompt, messages, generation, tag) {

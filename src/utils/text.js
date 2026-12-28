@@ -1,3 +1,8 @@
+// Splits a prompt into the part that is the same for every request and the part that changes with the game.
+// Profiles write it as $CACHE_BREAK. A model that can cache the first part gets this marker in its place, and
+// every other model gets the prompt without it.
+export const CACHE_BREAK = '\n<<<cache-break>>>\n';
+
 export function stringifyTurns(turns) {
     let res = '';
     for (let turn of turns) {

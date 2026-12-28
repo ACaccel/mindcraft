@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
-import { strictFormat } from '../utils/text.js';
+import { strictFormat, CACHE_BREAK } from '../utils/text.js';
 
 // Runs requests through the Claude Code CLI in print mode, so they are billed to the Claude plan the
 // CLI is signed in to instead of to an API key. Needs Claude Code installed and signed in once with
@@ -17,6 +17,10 @@ import { strictFormat } from '../utils/text.js';
 // Every request starts a fresh CLI process with its tools, settings, CLAUDE.md files and MCP servers
 // turned off, so the model only ever answers with text and can't touch this computer. Starting the
 // process adds a second or two to each response.
+//
+// A system prompt is cached whole or not at all: one changed character at its end and all of it is read anew. So
+// a prompt with a $CACHE_BREAK is split there. What comes before, which should be the same for every request, is
+// the system prompt, and what comes after, like the bot's state, goes in front of the conversation.
 
 const TIMEOUT_MS = 5 * 60 * 1000;
 // an empty folder to run in, so no project files or instructions are picked up
@@ -28,6 +32,7 @@ const HOST_NOTE = '\n\nNote: an "Environment" section and a system reminder with
 
 export class ClaudeCode {
     static prefix = 'claude-code';
+    static splits_prompt = true;
     constructor(model_name, url, params) {
         this.model_name = model_name;
         this.params = params || {};
@@ -38,7 +43,8 @@ export class ClaudeCode {
     async sendRequest(turns, systemMessage) {
         console.log(`Awaiting Claude Code response from ${this.model_name || 'the default model'}...`);
         try {
-            const res = await this._run(flatten(strictFormat(turns)), systemMessage);
+            const [system, ...state] = (systemMessage || '').split(CACHE_BREAK);
+            const res = await this._run(flatten(strictFormat(turns), state.join('\n').trim()), system);
             console.log('Received.');
             return res;
         } catch (err) {
@@ -132,6 +138,13 @@ export class ClaudeCode {
                     try { result = JSON.parse(line); } catch { /* not the result line */ }
                 }
                 if (result && !result.is_error) {
+                    const usage = result.usage;
+                    if (usage) {
+                        const cached = usage.cache_read_input_tokens ?? 0;
+                        const input = cached + (usage.cache_creation_input_tokens ?? 0) + (usage.input_tokens ?? 0);
+                        console.log(`Claude Code took ${result.duration_api_ms} ms, ${cached} of ${input} input tokens from cache.`);
+                    }
+                    this.last_usage = usage;
                     resolve(result.result || ''); // an empty response is treated as having nothing to say
                 } else {
                     const reason = result?.result || result?.subtype || stderr.trim() || stdout.trim().slice(-500);
@@ -145,10 +158,11 @@ export class ClaudeCode {
 }
 
 // Print mode takes one user message and no earlier assistant turns, so a conversation is written out
-// inside that one message. Returns the message's content blocks.
-function flatten(messages) {
+// inside that one message, after the part of the prompt that changes from request to request, if it has one.
+// Returns the message's content blocks.
+function flatten(messages, state = '') {
     const blocks = (content) => typeof content === 'string' ? [{ type: 'text', text: content }] : content;
-    if (messages.length === 1) return blocks(messages[0].content);
+    if (messages.length === 1 && !state) return blocks(messages[0].content);
 
     const merged = [];
     const add = (block) => {
@@ -157,6 +171,7 @@ function flatten(messages) {
         else merged.push({ ...block });
     };
     const text = (text) => add({ type: 'text', text });
+    if (state) text(state + '\n\n');
     text('This is the conversation so far. You are the assistant in it.\n\n');
     for (const msg of messages) {
         text(`<turn role="${msg.role}">\n`);
