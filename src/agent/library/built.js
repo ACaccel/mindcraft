@@ -31,6 +31,7 @@ const SCAN_RANGE = 40;
 const SCAN_COUNT = 4000;
 const STALE_MS = 5000;
 const STALE_BLOCKS = 12;
+const PERMIT_MS = 10 * 60 * 1000;
 
 // one number for a square: 24 bits a coordinate, which is more squares than the world is wide
 const cellKey = (cx, cz) => (cx + 0x800000) * 0x1000000 + (cz + 0x800000);
@@ -43,6 +44,7 @@ export class BuiltAreas {
         this.scanned_at = 0;
         this.scanned_from = null;
         this.refused = 0; // how often breaking a block was held back, for the skills to say so
+        this.permit_until = 0; // until when builds may be broken: a player said so, for one action
     }
 
     /** Looks again when the last look is old or was made from somewhere else. */
@@ -64,6 +66,19 @@ export class BuiltAreas {
             console.warn('Could not look for built blocks:', err.message);
         }
         this.cells = cellsFrom(found);
+    }
+
+    /** Lets builds be broken until the action that follows has ended, or for ten minutes if none does. */
+    permit(now = Date.now()) {
+        this.permit_until = now + PERMIT_MS;
+    }
+
+    endPermit() {
+        this.permit_until = 0;
+    }
+
+    permitted(now = Date.now()) {
+        return now < this.permit_until;
     }
 
     /** Whether the solid block at this position is part of a build or of the ground a build stands on. */
@@ -114,7 +129,7 @@ export function builtAreas(bot) {
 export function isProtected(bot, block) {
     if (settings.protect_builds === false || !block || block.boundingBox !== 'block' || !block.position) return false;
     const areas = builtAreas(bot);
-    if (!areas.covers(block.position)) return false;
+    if (areas.permitted() || !areas.covers(block.position)) return false;
     areas.refused++;
     return true;
 }

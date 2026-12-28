@@ -77,3 +77,40 @@ test('a path search does not break blocks of a build', () => {
     assert.equal(movements.safeToBreak({ type: 2, boundingBox: 'block', position: at(40, 63, 1) }), true);
     assert.equal(movements.safeToBreak({ type: 0, boundingBox: 'block', position: at(40, 63, 1) }), false, 'what the search itself refuses');
 });
+
+test('leave to break builds lasts ten minutes at most and can be ended', () => {
+    const bot = fakeBot(floor);
+    const block = { boundingBox: 'block', position: at(1, 63, 1) };
+    assert.equal(isProtected(bot, block), true);
+    const areas = bot.built_areas;
+    areas.permit(1000);
+    assert.equal(areas.permitted(1000 + 9 * 60 * 1000), true);
+    assert.equal(areas.permitted(1000 + 10 * 60 * 1000), false);
+    areas.permit();
+    assert.equal(isProtected(bot, block), false);
+    areas.endPermit();
+    assert.equal(isProtected(bot, block), true);
+});
+
+test('allowBuildBreaking needs a player who is online, and its leave ends with the next action', async () => {
+    const { getCommand } = await import('../../src/agent/commands/index.js');
+    const command = (name) => getCommand(name).perform;
+    const bot = fakeBot(floor);
+    bot.username = 'bot';
+    bot.players = { bot: {}, Steve: {} };
+    const agent = { name: 'bot', bot, actions: { runAction: () => Promise.resolve({ success: true, message: 'done' }) } };
+    const quiet = console.log;
+    console.log = () => {};
+    try {
+        assert.match(await command('!allowBuildBreaking')(agent, 'Nobody'), /not a player who is online/);
+        assert.equal(agent.last_action_ok, false);
+        assert.match(await command('!allowBuildBreaking')(agent, 'bot'), /not a player who is online/, 'the bot can not give itself leave');
+        assert.equal(bot.built_areas?.permitted() ?? false, false);
+        assert.match(await command('!allowBuildBreaking')(agent, 'Steve'), /as Steve said/);
+        assert.equal(bot.built_areas.permitted(), true);
+        await command('!digDown')(agent, 1);
+        assert.equal(bot.built_areas.permitted(), false);
+    } finally {
+        console.log = quiet;
+    }
+});

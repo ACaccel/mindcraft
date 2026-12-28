@@ -1,6 +1,7 @@
 import * as skills from '../library/skills.js';
 import settings from '../settings.js';
 import { serverProxy } from '../mindserver_proxy.js';
+import { builtAreas } from '../library/built.js';
 import { resolveTarget, findTarget, CHEST, FURNACE, BED, ATTACKED, VILLAGER, USED_ON, DESTINATION, LOOKED_AT, FOLLOWED } from './target.js';
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -20,6 +21,8 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         // for a response with several commands, which goes on to the next only after one that worked. A skill
         // says it could not do its work by returning false, without throwing
         agent.last_action_ok = !!code_return.success && code_return.result !== false && !code_return.interrupted && !code_return.timedout;
+        // leave to break builds is for one action: it is gone when that has run, however it ended
+        builtAreas(agent.bot).endPermit();
         if (code_return.interrupted && !code_return.timedout)
             return;
         return code_return.message;
@@ -498,6 +501,21 @@ export const actionsList = [
             };
             await agent.actions.runAction('action:lookAt', actionFn);
             return result;
+        }
+    },
+    {
+        name: '!allowBuildBreaking',
+        description: 'Lets your next action command break blocks of something players built and dig in the ground under it, which moving, digging down and collecting otherwise never do. Only after a player has plainly said in chat that this build may be dug into or taken apart: never on your own judgement. It ends when that action ends, or after 10 minutes.',
+        params: {'player_name': { type: 'string', description: 'The player who said so.' }},
+        perform: async function (agent, player_name) {
+            const online = !!agent.bot.players?.[player_name];
+            if (!online || player_name === agent.name || player_name === agent.bot.username || serverProxy.isOtherAgent(player_name)) {
+                agent.last_action_ok = false;
+                return `${player_name} is not a player who is online, so builds stay as they are.`;
+            }
+            builtAreas(agent.bot).permit();
+            console.log(`${agent.name} may break builds for its next action, as ${player_name} said.`);
+            return `Your next action may break blocks of builds, as ${player_name} said. After it they are left standing again.`;
         }
     },
     {

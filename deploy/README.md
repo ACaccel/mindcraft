@@ -67,6 +67,8 @@ proxy does not weaken them.
   from their blocks (planks, cobblestone, stairs, doors, chests and so on),
   so nothing is marked out by hand. A way down that has to be dug is dug as
   stairs. Clearing blocks by position (`!fillBlocks` with `air`) still works.
+  When a player says in chat that a build may be dug into, the bot uses
+  `!allowBuildBreaking`, which lifts this for its next action only.
 - Vision: the bot sees only when it uses `!lookAt`, which takes one picture
   and has the model describe it. Everything else it knows comes from text
   commands such as `!scanBlocks`.
