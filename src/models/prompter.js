@@ -164,6 +164,9 @@ export class Prompter {
                 '$CODE_DOCS',
                 await this.skill_libary.getRelevantSkillDocs(code_task_content, settings.relevant_docs_count)
             );
+            // docs picked for the task differ from request to request, so a prompt that has them in its cached
+            // part would be written to the cache each time and never read from it
+            if (settings.relevant_docs_count !== -1) prompt = prompt.replaceAll(CACHE_BREAK, '\n');
         }
         if (prompt.includes('$EXAMPLES') && examples !== null)
             prompt = prompt.replaceAll('$EXAMPLES', await examples.createExampleMessage(messages));

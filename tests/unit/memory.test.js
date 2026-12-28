@@ -1,7 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, readFileSync } from 'fs';
-import { setSettings } from '../../src/agent/settings.js';
+import settings, { setSettings } from '../../src/agent/settings.js';
+import { CACHE_BREAK } from '../../src/utils/text.js';
 import { History } from '../../src/agent/history.js';
 import { FactStore } from '../../src/agent/memory/facts.js';
 import { Archive, tokenize } from '../../src/agent/memory/archive.js';
@@ -403,6 +404,23 @@ test('and by the chat model when it does not', async () => {
     assert.match(system, /The facts take 0 of 8000 characters/);
     assert.match(system, /User input: steve: hi/);
     assert.ok(!/\$[A-Z_]+/.test(system), 'every placeholder was filled in');
+});
+
+test('code docs stay in the cached part of the prompt only when they are the same for every request', async () => {
+    const { prompter } = prompterWith({ model: { api: 'mock' } });
+    await prompter.skill_libary.initSkillLibrary();
+    const count = settings.relevant_docs_count;
+    try {
+        settings.relevant_docs_count = -1;
+        const all = await prompter.replaceStrings('Rules\n$CODE_DOCS\n$CACHE_BREAK\nState', []);
+        assert.ok(all.includes(CACHE_BREAK));
+        assert.match(all.split(CACHE_BREAK)[0], /skills\.placeBlock/);
+        settings.relevant_docs_count = 5;
+        const picked = await prompter.replaceStrings('Rules\n$CODE_DOCS\n$CACHE_BREAK\nState', []);
+        assert.ok(!picked.includes(CACHE_BREAK));
+    } finally {
+        settings.relevant_docs_count = count;
+    }
 });
 
 test('the conversation prompt carries the facts and what the archive has on the subject', async () => {

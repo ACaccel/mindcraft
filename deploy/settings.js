@@ -46,7 +46,7 @@ const settings = {
     "protect_builds": true, // moving, filling and digging down leave what players built standing, and the ground under it
     "blocked_actions" : [], // commands to disable and remove from docs. Ex: ["!setMode"]
     "code_timeout_mins": 10, // minutes code is allowed to run. -1 for no timeout
-    "relevant_docs_count": 5, // number of relevant code function docs to select for prompting. -1 for all
+    "relevant_docs_count": -1, // all code function docs: they are the same for every request, so they are cached
 
     "max_messages": 80, // max number of messages to keep in context
     "max_memory_chars": 4000, // length the agent is asked to keep its memory summary under. it is cut off at 1.5 times this
