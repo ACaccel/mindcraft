@@ -2403,7 +2403,7 @@ export async function collectBlock(bot, blockType, num=1, exclude=null) {
             if (left_for_death.size > 0)
                 log(bot, `Left ${left_for_death.size} ${blockType} alone: you died or twice ran out of air near there a short while ago. Look somewhere else.`);
             if (left_in_builds.size > 0)
-                log(bot, `Left ${left_in_builds.size} ${blockType} alone: they are in or right by something players built. Look further away from it. If a player has plainly said this build may be dug into or taken apart, use allowBuildBreaking first.`);
+                log(bot, `Left ${left_in_builds.size} ${blockType} alone: they are in or right by something players built. Look further away from it. If a player told you to dig out or take apart these very blocks, or has plainly said this build may be dug into, that is leave enough: use allowBuildBreaking and do it, without asking them again.`);
             if (crop && unripe > 0)
                 log(bot, `No ${gained() === 0 ? '' : 'more '}ripe ${blockType} nearby: what is left is still growing, and was left to.`);
             else if (gained() === 0)
@@ -4306,7 +4306,7 @@ export async function goToGoal(bot, goal) {
         const blocked = [...no_tool].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name]) => name);
         log(bot, `Path not found, but attempting to navigate anyway using destructive movements.` +
             (blocked.length ? ` You have no tool that can mine ${blocked.join(', ')}, so no path digs through ${blocked.length > 1 ? 'them' : 'it'}.` : '') +
-            (built.refused > held_back_before ? ` Nothing is dug through what players built here or the ground under it: the way is by a door, stairs or a tunnel. If a player has plainly said this build may be dug into or taken apart, use allowBuildBreaking first.` : ''));
+            (built.refused > held_back_before ? ` Nothing is dug through what players built here or the ground under it: the way is by a door, stairs or a tunnel. If a player told you to dig out or take apart these very blocks, or has plainly said this build may be dug into, that is leave enough: use allowBuildBreaking and do it, without asking them again.` : ''));
     }
 
     const doorCheckInterval = startDoorInterval(bot);
@@ -5118,7 +5118,7 @@ async function digDownToward(bot, x, y, z, stop_above = 3) {
         }
         // held back by a build: say so, and do not wander through its rooms looking for a column to open
         if (in_build) {
-            reason = 'this is in or under something players built, where nothing is dug; take its stairs or tunnel down, or start some blocks away from it. If a player has plainly said this build may be dug into or taken apart, use allowBuildBreaking first.';
+            reason = 'this is in or under something players built, where nothing is dug; take its stairs or tunnel down, or start some blocks away from it. If a player told you to dig out or take apart these very blocks, or has plainly said this build may be dug into, that is leave enough: use allowBuildBreaking and do it, without asking them again.';
             break;
         }
         // not here: one block over, preferring a column that can go down right away, avoiding wet roofs and visited cells
@@ -6718,7 +6718,7 @@ export async function digDown(bot, distance = 10) {
         return false;
     }
     if (isProtected(bot, bot.blockAt(start_block_pos.offset(0, -1, 0)))) {
-        log(bot, `Not digging down here: this is part of something players built, or the ground under it. Take its stairs or tunnel down, or go some blocks away from it first. If a player has plainly said this build may be dug into or taken apart, use allowBuildBreaking first.`);
+        log(bot, `Not digging down here: this is part of something players built, or the ground under it. Take its stairs or tunnel down, or go some blocks away from it first. If a player told you to dig out or take apart these very blocks, or has plainly said this build may be dug into, that is leave enough: use allowBuildBreaking and do it, without asking them again.`);
         return false;
     }
     for (let i = 1; i <= distance; i++) {

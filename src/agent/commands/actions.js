@@ -588,7 +588,7 @@ export const actionsList = [
     },
     {
         name: '!allowBuildBreaking',
-        description: 'Lets your next action command that breaks anything break blocks of something players built and dig in the ground under it, which moving, digging down and collecting otherwise never do. Only after a player has plainly said in chat that this build may be dug into or taken apart: never on your own judgement. It ends when that action ends, or after 10 minutes.',
+        description: 'Lets your next action command that breaks anything break blocks of something players built and dig in the ground under it, which moving, digging down and collecting otherwise never do. Use it when a player has told you in chat to dig out or take apart blocks of a build, or has plainly said the build may be dug into: their telling you to is the leave, do not ask for it again. Never on your own judgement. It ends when that action ends, or after 10 minutes.',
         params: {'player_name': { type: 'string', description: 'The player who said so.' }},
         perform: async function (agent, player_name) {
             const online = !!agent.bot.players?.[player_name];
