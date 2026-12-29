@@ -5,7 +5,7 @@
     "code_model": {
         "model": "claude-code/sonnet",
         "params": {
-            "effort": "high"
+            "effort": "medium"
         }
     },
     "goal_model": {
