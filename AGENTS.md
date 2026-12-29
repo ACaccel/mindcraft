@@ -21,7 +21,8 @@ Node 22 (the image's version). Without Node and dependencies on the host, use th
 ```sh
 deploy/bot build      # once, and after changing dependencies
 deploy/bot test       # unit tests on the working copy
-deploy/bot eval       # behaviour scenarios against the real models; costs requests, see tests/eval/run.js
+deploy/bot eval       # behaviour scenarios against the real models; costs requests, see tests/eval/run.js.
+                      # One run at a time: two share the server and the bot names
 ```
 
 With them: `npm install`, then `npm test`. `npm run test:agent` needs a Minecraft world, see `tests/README.md`.
@@ -47,7 +48,8 @@ count for the files you touched before and after.
 | `src/agent/modes.js`, `reflexes.js`, `combat.js` | Behaviour that runs without the model |
 | `src/models/` | One file per model provider; `prompter.js` builds the prompts |
 | `profiles/defaults/` | Default prompts and examples; `deploy/profile.json` and `deploy/bots/` override them |
-| `src/mindcraft/` | MindServer: starts agent processes, hosts the web page |
+| `src/mindcraft/` | MindServer: starts agent processes, hosts the web page; for several bots `router.js` (who answers chat), `board.js`, `exchange.js` (bots messaging to no end), `usage_watch.js` |
+| `tests/eval/` | Behaviour scenarios against the real models, one bot or several (`bots: n`) |
 | `tests/unit/` | Unit tests, no game and no model |
 
 ## Glossary
@@ -58,6 +60,8 @@ count for the files you touched before and after.
 - **Fact**: a lasting memory entry, changed one at a time (`facts.json`).
 - **Summary**: the short account of recent events, rewritten at each compaction (`memory.json`).
 - **Archive**: every turn that left the window (`histories/`), searched by keyword for recall.
+- **Board**: what each bot is doing and where, and the jobs bots post for each other. Kept by the MindServer,
+  shown in every bot's prompt (`$BOARD`).
 - **Situation**: the program's account of the bot and what it sees around it, given with every request.
 - **Cache break**: `$CACHE_BREAK` in a prompt. What precedes it must be the same for every request.
 - **Chain**: several command blocks in one response, run in order until one fails.

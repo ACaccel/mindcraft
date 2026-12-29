@@ -152,8 +152,16 @@ a name that is already registered. Its old password then stays valid and the new
   commands such as `!scanBlocks`. With `allow_vision` `"on_demand"` the camera
   starts at a look and stops after 5 minutes without one, so the first look
   takes longer; `true` keeps it running (about 700 MB of memory per bot).
-- Several bots: they start `agent_start_gap_secs` apart. Every listed bot hears
-  public chat, and each one costs its own model requests.
+- Several bots: they start `agent_start_gap_secs` apart. Every listed bot hears public chat and one answers:
+  the one named, all of them for "大家" or "everyone" (one after the other), else the one you are talking
+  with, look at or stand nearest to. Each sees what the others are doing and where, and any of them can hand
+  out jobs to the rest.
+- Bots talking to each other: shown in chat as `@Name message` unless `bot_talk` is `"private"`. They do not
+  message each other while no player is online. Messages that go back and forth with nothing done are read by
+  a model, and a loop is held for `bot_exchange.quiet_secs` with a line in chat. `bot_interrupt_cooldown_secs`
+  is how soon one bot may wake the same bot again.
+- Usage notice: `usage_notice.per_hour` lists request counts of the last hour, all bots together, at which a
+  line is said in chat. Nothing is paused.
 - Mindcraft supports Minecraft up to 1.21.11. ViaProxy translates between
   that and the server's version, so a server upgrade needs a ViaProxy release
   that knows the new version (`docker compose pull viaproxy`).

@@ -7,7 +7,7 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
 
 | Component | Where | What it does |
 | --- | --- | --- |
-| MindServer | `src/mindcraft/` | Starts one process per agent and hosts the web page |
+| MindServer | `src/mindcraft/` | Starts one process per agent and hosts the web page. With several bots it is what they share: who answers a line of chat (`router.js`), the **board** (`board.js`), the watch on bots that message each other to no end (`exchange.js`), and the hourly usage notice (`usage_watch.js`) |
 | Agent | `src/agent/agent.js` | Takes **turns**: builds a prompt, asks the model, runs the commands of the response |
 | Memory | `src/agent/history.js`, `src/agent/memory/` | The **window**, and what **compaction** keeps: **facts**, a **summary**, the **archive** |
 | Events and goals | `src/agent/proactive.js`, `self_prompter.js`, `intent.js` | Prompt the model when nobody spoke: game **events**, and the **goal** loop with its kept **intent** |
@@ -30,6 +30,20 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
    started, stopped or replaced work.
 5. When the window is full, compaction moves the oldest turns to the archive behind the conversation, and the
    memory model rewrites the summary and updates facts.
+
+With several bots, each is a process of its own with its own memory, and none is above another:
+
+- Every bot hears a line of open chat and reports it to the MindServer, which picks who answers: the bot that
+  is named, all of them for "everyone", else the one in conversation with the speaker, looked at, nearest or
+  idle. Several that answer one line take turns, each reading what the one before it said. The others keep the
+  line as overheard, at no request.
+- Each bot reports its goal, its action and the box that action works in. The **board** goes to every bot's
+  prompt, and an action in another bot's box says so in its result. Any bot can post jobs there for the others
+  to take.
+- Bots message each other with `!messageBot`, shown in chat unless `bot_talk` is `private`, and never while no
+  player is online. A run of messages with nothing done in the world is read by a model: talk goes on, a loop
+  is held for `bot_exchange.quiet_secs`.
+- A bot's facts about places are written to `bots/shared/places/<name>.json` and shown to the others.
 
 Generated code (`!newAction`) runs in a sandbox with the skills as its only reach into the game. Only its
 output enters the window; the code is kept in `bots/<name>/action-code/`.
@@ -69,5 +83,17 @@ output enters the window; the code is kept in `bots/<name>/action-code/`.
 - **Behaviour is judged in a scenario arena against the real models.** Unit tests can not tell whether the bot
   does the right thing, and the live server is not a place to find out. Scenarios pass on what is in the world
   afterwards; prompt, model and effort changes are compared there (`deploy/bot eval`) before they go live.
+- **Bots are peers that share a board, not a lead with workers.** Each talks to players directly and keeps its
+  own memory; coordination is state they all see, kept by the MindServer, not talk between them. Rejected: one
+  bot that relays everything, which doubles the requests of every exchange and stops all of them when it does.
+- **Who answers is decided by rule, not by a model.** The MindServer chooses from what each bot reports
+  (named, looked at, distance, idle) within 400 ms. Asking every bot's model whether a line is for it would cost
+  a request per bot per line.
+- **Bot talk has no message limit; a model judges runs that get nowhere.** A count stops a long planning talk
+  as surely as a loop. Messages are counted only since either bot last did something in the world or was
+  spoken to by a player, per pair and per bot, and a model reads the run before anything is held. An unreadable
+  verdict holds nobody.
+- **The MindServer trusts every connection that names an agent.** There is no login between an agent process
+  and the MindServer, as upstream. Its port must stay unpublished: anything that reaches it can act as a bot.
 - **Upstream is read-only.** Changes go to the fork only; the push address of `origin` is disabled. The memory,
   turn and event layers have no counterpart upstream, so merging upstream changes to them is manual.
