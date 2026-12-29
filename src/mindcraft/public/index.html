@@ -1968,7 +1968,7 @@
                     row.appendChild(input);
                 } else if (cfg.type === 'boolean') {
                     input.type = 'checkbox';
-                    input.checked = value === true;
+                    setSwitch(input, value);
                     const sw = document.createElement('span');
                     sw.className = 'switch';
                     sw.append(input, document.createElement('span'));
@@ -1983,13 +1983,19 @@
             }
         }
 
+        // a setting that is on can have a way of being on, like allow_vision "on_demand": a switch keeps it
+        function setSwitch(input, value) {
+            input.dataset.on = typeof value === 'string' ? value : '';
+            input.checked = value === true || !!input.dataset.on;
+        }
+
         function readForm(prefix) {
             const out = {};
             for (const [key, cfg] of Object.entries(settingsSpec)) {
                 if (key === 'profile') continue;
                 const input = byId(prefix + key);
                 if (!input) continue;
-                if (cfg.type === 'boolean') out[key] = input.checked;
+                if (cfg.type === 'boolean') out[key] = input.checked && input.dataset.on ? input.dataset.on : input.checked;
                 else if (cfg.type === 'number') out[key] = Number(input.value);
                 else if (cfg.type === 'array' || cfg.type === 'object') {
                     try { out[key] = JSON.parse(input.value); } catch { out[key] = input.value; }
@@ -2098,7 +2104,7 @@
                 createCopy = { name, base_profile: settings.base_profile ?? settingsSpec.base_profile.default };
                 byId('create-host').value = settings.host ?? byId('create-host').value;
                 byId('create-port').value = settings.port ?? byId('create-port').value;
-                byId('create-allow_vision').checked = settings.allow_vision === true;
+                setSwitch(byId('create-allow_vision'), settings.allow_vision);
                 byId('create-allow_insecure_coding').checked = settings.allow_insecure_coding === true;
                 buildForm(byId('createForm'), settings, 'create-', null, CREATE_MAIN);
                 const { name: _, ...profile } = JSON.parse(JSON.stringify(settings.profile || {}));
@@ -2193,7 +2199,7 @@
                 base.append(bots);
             }
             byId('create-init_message').value = '';
-            byId('create-allow_vision').checked = settingsSpec.allow_vision.default === true;
+            setSwitch(byId('create-allow_vision'), settingsSpec.allow_vision.default);
             byId('create-allow_insecure_coding').checked = settingsSpec.allow_insecure_coding.default === true;
             buildForm(byId('createForm'), world, 'create-', null, CREATE_MAIN);
             byId('createProfileFields').innerHTML = createFields().filter(f => f.key !== 'model').map(f => {
@@ -2360,7 +2366,7 @@
             byId('agent-host').value = value('host') ?? '';
             byId('agent-port').value = value('port') ?? '';
             byId('agent-init_message').value = value('init_message') ?? '';
-            byId('agent-allow_vision').checked = value('allow_vision') === true;
+            setSwitch(byId('agent-allow_vision'), value('allow_vision'));
             byId('agent-allow_insecure_coding').checked = value('allow_insecure_coding') === true;
             for (const key of CREATE_MAIN) {
                 const input = byId('agent-' + key);
