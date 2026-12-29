@@ -58,6 +58,7 @@ export class Agent {
         this.turns = Promise.resolve();
         this.messages_added = 0;
         this.answered_message = 0;
+        this.talk_note_at = 0; // the number of the last message that was told the agent is in the middle of something
         // how often a player has spoken to the agent or run a command on it
         this.player_inputs = 0;
         // what players said within settings.listen_cooldown of each other, waiting to be answered together
@@ -414,6 +415,7 @@ export class Agent {
             // people answer while they work and go on working. Without being told, the model takes any message
             // for a reason to stop and start over
             in_hand = settings.talk_while_working ? this.inHand() : null;
+            if (in_hand) this.talk_note_at = this.messages_added + 1;
             if (in_hand)
                 message += `\n(You are in the middle of ${in_hand}. Answering does not stop it. Answer in words. Use a command only if what they said changes what you should be doing: stop, goal for new work (one line, its steps are planned afterwards; aside true if it is a side job), endGoal, or a command that looks something up. Do not start again what is already running.)`;
         }
@@ -425,8 +427,18 @@ export class Agent {
 
         if (!self_prompt && this.self_prompter.isActive()) // message is from user during self-prompting
             max_responses = 1; // force only respond to this message, then let self-prompting take over
+        let seen = message_number;
         for (let i=0; i<max_responses; i++) {
             if (checkInterrupt()) break;
+            // a player spoke while a command of this exchange ran, and was told to answer in words because the
+            // agent was in the middle of it. If it ended while that answer was written, the next turn here read
+            // "answer in words" as still standing: it answered again, said what it would do next, and did not
+            if (i > 0 && this.talk_note_at > seen) {
+                await this.turns.catch(() => {});
+                if (!this.actions.executing)
+                    await this.history.add('system', 'What you were in the middle of when that player spoke has ended since, with the result above. The job it was part of is not done by answering them: if a step of it is left, do it now, with a command.');
+            }
+            seen = this.messages_added;
             // a message that came in while another turn was being written was in front of the turn after that one,
             // which answered it: asking again would get the answer twice
             const turn = await this.takeTurn(() => i === 0 && this.answered_message >= message_number, { talk: !!in_hand });

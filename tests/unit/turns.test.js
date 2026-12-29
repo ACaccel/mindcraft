@@ -260,6 +260,21 @@ agentTest('with chat kept apart from work, a player who only wants a word does n
     assert.deepEqual(agent.asked_options.map(options => !!options.talk), [false, true, false], 'the answer to alex was a talk turn');
 });
 
+agentTest('an action that ends while the player is being answered is followed by the rest of the job', async () => {
+    setSettings({ ...base_settings, talk_while_working: true });
+    agent.bot.eating_ms = 150;
+    // the answer to alex takes longer than the meal that was in hand when alex spoke
+    agent.script.push(eat('apple'), () => sleep(400).then(() => 'Hi alex.'), eat('apple'), 'Done.');
+    const eating = agent.handleMessage('steve', 'eat an apple, then another');
+    await sleep(50);
+    await agent.handleMessage('alex', 'hello there');
+    await eating;
+    const contents = agent.history.turns.map(turn => turn.content);
+    const told = contents.findIndex(content => /has ended since.*do it now, with a command/.test(content));
+    assert.ok(told > contents.findIndex(content => content === 'Hi alex.'), 'it is told after the answer, before its next turn');
+    assert.equal(agent.bot.eaten.length, 2);
+});
+
 agentTest('but a player whose answer changes the work does', async () => {
     setSettings({ ...base_settings, talk_while_working: true });
     agent.bot.eating_ms = 300;
