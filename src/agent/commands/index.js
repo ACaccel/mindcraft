@@ -31,14 +31,24 @@ export function getCommand(name) {
     return commandMap[withBang(name)];
 }
 
+// commands the model may no longer call but the prompt is still built with: $STATS and $INVENTORY are what
+// !stats and !inventory answer, and a bot that has both in every prompt gains nothing by asking for them
+const state_commands = {};
+
+/** A command that fills in the prompt, whether or not the model may still call it. */
+export function getStateCommand(name) {
+    return commandMap[withBang(name)] ?? state_commands[withBang(name)];
+}
+
 export function blacklistCommands(commands) {
-    const unblockable = ['!stop', '!stats', '!inventory', '!goal'];
+    const unblockable = ['!stop', '!goal'];
     for (let command_name of commands) {
         command_name = withBang(command_name);
         if (unblockable.includes(command_name)){
             console.warn(`Command ${command_name} is unblockable`);
             continue;
         }
+        if (['!stats', '!inventory'].includes(command_name) && commandMap[command_name]) state_commands[command_name] = commandMap[command_name];
         delete commandMap[command_name];
         const index = commandList.findIndex(command => command.name === command_name);
         if (index !== -1)

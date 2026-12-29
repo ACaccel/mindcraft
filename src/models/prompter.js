@@ -3,7 +3,7 @@ import { Examples } from '../utils/examples.js';
 import { getCommandDocs, parseCommandBlock, parseLegacyCommand, containsLegacyCommand } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns, CACHE_BREAK } from '../utils/text.js';
-import { getCommand } from '../agent/commands/index.js';
+import { getCommand, getStateCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
 import { serverProxy } from '../agent/mindserver_proxy.js';
 import { renderBoard } from '../mindcraft/board.js';
@@ -146,13 +146,13 @@ export class Prompter {
             prompt = prompt.replaceAll('$SITUATION', () => situation);
         }
         if (prompt.includes('$STATS')) {
-            let stats = await getCommand('!stats').perform(this.agent) + '\n';
+            let stats = await getStateCommand('!stats').perform(this.agent) + '\n';
             stats += await getCommand('!entities').perform(this.agent) + '\n';
             stats += await getCommand('!nearbyBlocks').perform(this.agent);
             prompt = prompt.replaceAll('$STATS', stats);
         }
         if (prompt.includes('$INVENTORY')) {
-            let inventory = await getCommand('!inventory').perform(this.agent);
+            let inventory = await getStateCommand('!inventory').perform(this.agent);
             prompt = prompt.replaceAll('$INVENTORY', inventory);
         }
         if (prompt.includes('$ACTION')) {
