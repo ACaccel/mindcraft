@@ -9,6 +9,7 @@ import { profileDefaults } from '../utils/profiles.js';
 import { startFirehose, resumeFirehose, firehoseInfo, logEvent, firehosePage, savedFirehosePage } from './firehose.js';
 import * as sessions from './sessions.js';
 import { historyPage, historyLength } from './bot_history.js';
+import { ChatRouter } from './router.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Mindserver is:
@@ -26,6 +27,12 @@ const settings_spec = JSON.parse(readFileSync(path.join(__dirname, 'public/setti
 // What bots have sent each other with !messageBot, by group: '*' is the group of all bots, and two names joined
 // with '|' in alphabetical order is what those two sent each other alone. In memory only.
 const bot_messages = {};
+// who answers a line of open chat that several bots heard
+const inGame = () => Object.keys(agent_connections).filter(name => agent_connections[name].in_game && agent_connections[name].socket);
+const chat_router = new ChatRouter({
+    expected: () => inGame().length,
+    onRouted: (speaker, text, decided, heard_by) => console.log(`Chat from ${speaker} heard by ${heard_by.join(', ')}: ${decided.names.join(', ') || 'nobody'} answers (${decided.rule}).`),
+});
 const messageGroup = (from, target) => target === '*' ? '*' : [from, target].sort().join('|');
 
 // The session: the agents and all they have on disk, saved under a name (see sessions.js). `name` is the save the
@@ -601,6 +608,14 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             });
             console.log(`${from} to ${target}${interrupt ? ' (interrupt)' : ''}: ${message}`);
             callback?.({ recipients });
+        });
+
+        // a bot heard a line of open chat while other bots are in the game, and asks whether it is the one to answer.
+        // report is what router.js's route() takes about the bot
+        socket.on('chat-heard', async (speaker, text, report, callback) => {
+            if (!curAgentName) return callback?.({ error: 'Only an agent can report chat.' });
+            const answer = await chat_router.heard(String(speaker), String(text), { ...report, name: curAgentName });
+            callback?.({ answer });
         });
 
         // the records of bot messages: {group: [{time, from, to, message, interrupt, delivered, refused}]}

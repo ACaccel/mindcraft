@@ -19,6 +19,7 @@ import { Situation } from './situation.js';
 import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { nearlySame } from '../utils/text.js';
+import { mentions } from '../mindcraft/router.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { speak } from './speak.js';
@@ -34,6 +35,10 @@ export class Agent {
     async start(load_mem=false, init_message=null, note=null) {
         // messages from other bots (!messageBot) that wait for this agent's next prompt, and the ones that wake it
         this.bot_messages = [];
+        // what players said in open chat that another bot was chosen to answer, for this agent's next prompt
+        this.heard = [];
+        // when each player last spoke to this agent, which the choice of who answers open chat goes by
+        this.spoken_to_at = {};
         this.bot_interrupts = [];
         this.bot_interrupt_timer = null;
         this.prompting = 0;
@@ -190,6 +195,7 @@ export class Agent {
             "Gamerule "
         ];
         
+        this.ignore_messages = ignore_messages;
         const respondFunc = async (username, message) => {
             if (message === "") return;
             if (username === this.name) return;
@@ -202,6 +208,7 @@ export class Agent {
                 this.shut_up = false;
 
                 console.log(this.name, 'received message from', username, ':', message);
+                this.spoken_to_at[username] = Date.now();
 
                 let translation = await handleEnglishTranslation(message);
                 this.gatherMessage(username, translation);
@@ -217,10 +224,10 @@ export class Agent {
         this.bot.on('chat', (username, message, translate) => {
             // the output of another player's command, like "[steve: Set the time to 1000]", looks like chat from them
             if (translate === 'chat.type.admin') return;
-            // open chat is answered only by a bot that is the one agent in the game: with more, every one of them
-            // would answer, so they are whispered to. An agent that is not in the game does not count
-            if (serverProxy.getNumOtherAgents() > 0) return;
-            respondFunc(username, message);
+            // with more agents in the game every one of them hears the line, and all answering would cost a request
+            // each: the MindServer chooses who does. An agent that is not in the game does not count
+            if (serverProxy.getNumOtherAgents() === 0) return respondFunc(username, message);
+            this.routeOpenChat(username, message).catch(error => console.error('Error routing chat:', error));
         });
 
         // Set up auto-eat
@@ -928,6 +935,42 @@ export class Agent {
         console.log(`Restored ${this.timers.length} timer(s) from memory.`);
     }
 
+    /**
+     * A line of open chat with other bots in the game: answered if the MindServer chooses this agent, else kept as
+     * something overheard, which costs no request.
+     */
+    async routeOpenChat(username, message) {
+        if (!message || username === this.name || serverProxy.isOtherAgent(username)) return;
+        if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
+        if (this.ignore_messages?.some(m => message.startsWith(m))) return;
+        const nicknames = this.prompter?.profile?.nicknames ?? [];
+        let answer = await serverProxy.routeChat(username, message, { nicknames, ...this.chatReport(username) });
+        // without the MindServer's word only a line that names this agent is surely for it
+        if (answer === null) answer = mentions(message, [this.name, ...nicknames]);
+        if (answer) return this.respondFunc(username, message);
+        this.heard.push({ from: username, message });
+        if (this.heard.length > 20) this.heard.splice(0, this.heard.length - 20);
+    }
+
+    /** What this agent knows about a speaker that the choice of who answers goes by: see route() in mindcraft/router.js. */
+    chatReport(username) {
+        const spoken = this.spoken_to_at[username];
+        const report = { distance: null, looked_at: false, idle: this.getStatus().status === 'idle', spoke_ago_ms: spoken ? Date.now() - spoken : null };
+        const entity = this.bot.players?.[username]?.entity;
+        const self = this.bot.entity?.position;
+        if (!entity?.position || !self) return report;
+        const eye = entity.position.offset(0, entity.eyeHeight ?? 1.62, 0);
+        const to = self.offset(0, 1, 0).minus(eye);
+        report.distance = Math.round(to.norm() * 10) / 10;
+        // yaw 0 is north and grows to the west; pitch is up when positive
+        const yaw = entity.yaw ?? 0, pitch = entity.pitch ?? 0;
+        const look = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };
+        const cos = (to.x * look.x + to.y * look.y + to.z * look.z) / (to.norm() || 1);
+        // within about fifteen degrees of where the player looks, and close enough to be what they look at
+        report.looked_at = report.distance <= 32 && cos > 0.966;
+        return report;
+    }
+
     /** Takes the messages that waited for the next prompt, as one line of text. Empty if there are none. */
     waitingBotMessages() {
         if (this.bot_messages.length === 0) return '';
@@ -943,6 +986,11 @@ export class Agent {
     flushBotMessages() {
         const waiting = this.waitingBotMessages();
         if (waiting) this.history.add('system', waiting);
+        if (this.heard?.length > 0) {
+            const lines = this.heard.splice(0).slice(-10);
+            this.history.add('system', 'Said in open chat since your last turn, to others and not to you (no answer is owed): '
+                + lines.map(line => `${line.from}: "${line.message}"`).join(', '));
+        }
     }
 
     isIdle() {

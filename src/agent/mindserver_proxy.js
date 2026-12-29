@@ -174,6 +174,19 @@ class MindServerProxy {
         });
     }
 
+    /**
+     * Asks the MindServer whether this agent is the one to answer a line of open chat that every bot heard.
+     * @param {Object} report - what the agent knows that the choice goes by, see route() in mindcraft/router.js.
+     * @returns {Promise<boolean|null>} null if the MindServer did not answer.
+     */
+    routeChat(speaker, text, report) {
+        return new Promise(resolve => {
+            this.socket.timeout(3000).emit('chat-heard', speaker, text, report, (err, res) => {
+                resolve(err || res?.error ? null : !!res.answer);
+            });
+        });
+    }
+
     /** What every agent in the game is doing now: [{name, status, action}]. Empty if the MindServer does not answer. */
     /** Tells the MindServer how the agent's modes stand, after the agent changed one itself, so that it is kept. */
     reportModes(modes) {

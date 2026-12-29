@@ -330,6 +330,49 @@ agentTest('an answer that was being written when a player typed !stop starts not
     }
 });
 
+agentTest('open chat with other bots about is answered only when the MindServer says so, and kept as overheard otherwise', async () => {
+    const { serverProxy } = await import('../../src/agent/mindserver_proxy.js');
+    const real = serverProxy.routeChat;
+    const answered = [];
+    agent.respondFunc = (username, message) => answered.push(`${username}: ${message}`);
+    agent.prompter.profile = { nicknames: ['Testy'] };
+    agent.heard = [];
+    agent.spoken_to_at = {};
+    try {
+        let reported;
+        serverProxy.routeChat = (speaker, text, report) => { reported = report; return Promise.resolve(false); };
+        agent.bot.players.steve = { entity: { position: new Vec3(0, 64, 5), yaw: 0, pitch: 0 } }; // five blocks south, looking north at the agent
+        await agent.routeOpenChat('steve', 'dig here');
+        assert.deepEqual(answered, []);
+        assert.deepEqual(reported.nicknames, ['Testy']);
+        assert.equal(reported.looked_at, true);
+        assert.ok(Math.abs(reported.distance - 5) < 0.5);
+        agent.bot.players.steve.entity.yaw = Math.PI; // turned away
+        assert.equal(agent.chatReport('steve').looked_at, false);
+
+        // what was overheard is in front of the next turn, once
+        agent.flushBotMessages();
+        assert.match(agent.history.turns.at(-1).content, /to others and not to you.*steve: "dig here"/);
+        const turns = agent.history.turns.length;
+        agent.flushBotMessages();
+        assert.equal(agent.history.turns.length, turns);
+
+        serverProxy.routeChat = () => Promise.resolve(true);
+        await agent.routeOpenChat('steve', 'come');
+        assert.deepEqual(answered, ['steve: come']);
+        // the MindServer does not answer: only a line that names the agent is taken
+        serverProxy.routeChat = () => Promise.resolve(null);
+        await agent.routeOpenChat('steve', 'anyone?');
+        await agent.routeOpenChat('steve', 'testy, come');
+        assert.deepEqual(answered, ['steve: come', 'steve: testy, come']);
+    } finally {
+        serverProxy.routeChat = real;
+        delete agent.bot.players.steve;
+        delete agent.respondFunc;
+        agent.heard = [];
+    }
+});
+
 agentTest('the same thing is not said twice in a row', async () => {
     setSettings({ ...base_settings, talk_while_working: true });
     agent.script.push('Sorry, I will stop now and wait for you.', 'Sorry, I will stop now, and wait for you!', 'Something else entirely.');
