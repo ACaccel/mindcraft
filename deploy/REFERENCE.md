@@ -56,6 +56,12 @@ either. Running the deployment is described in [README.md](README.md).
 - Models: chat is answered by `model`, a goal is worked on by `goal_model`, code is written by `code_model`.
   With `work_model_plans` on, an answer of the chat model that would start work is asked of `goal_model`
   instead, so that the cheaper model only ever talks.
+- Tools: a bot digs with the best tool it carries. An action that dug four or more blocks without the tool for
+  them says so in its result, with the tool the inventory is enough to craft; whether to craft it is the bot's call.
+- Cache: `params` of a model in `profile.json` take `cache_ttl: "5m"` (cheaper to write, for a model whose
+  requests follow each other within five minutes; the default is an hour) and `cache: false` (for requests that
+  share nothing with each other, as the memory model's). In a prompt, what stands between two `$CACHE_BREAK`s
+  goes in front of the conversation: put there only what changes as rarely as the memory does.
 - Usage: every model request is noted in `bots/<name>/usage.jsonl` with what it was for and its tokens;
   `./bot usage [hours]` sums it,
   with a line for each bot.
