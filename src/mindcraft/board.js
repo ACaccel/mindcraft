@@ -11,7 +11,8 @@ const cut = (text, max = MAX_TEXT) => {
     text = String(text ?? '').replace(/\s+/g, ' ').trim();
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
 };
-const num = (value) => Number.isFinite(Number(value)) ? Math.round(Number(value)) : null;
+// a number, or a string that is one: null, '' and false would count as 0, which is a place in the world
+const num = (value) => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value)) ? Math.round(Number(value)) : null;
 
 /**
  * The places a command works on, read from its params: a box given by two corners, or positions written as
@@ -19,7 +20,8 @@ const num = (value) => Number.isFinite(Number(value)) ? Math.round(Number(value)
  * @param {Object} params - the command's params by name.
  * @returns {{box: number[]}[]} boxes as [x1, y1, z1, x2, y2, z2] with the smaller corner first.
  */
-export function claimsOf(params = {}) {
+export function claimsOf(params) {
+    params = params ?? {};
     const claims = [];
     const corners = ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].map(name => num(params[name]));
     if (corners.every(value => value !== null)) {
@@ -67,7 +69,7 @@ export class Board {
             goal: cut(state.goal),
             step: cut(state.step),
             action: cut(state.action, 60),
-            position: Array.isArray(state.position) && state.position.length === 3 ? state.position.map(num) : null,
+            position: Array.isArray(state.position) && state.position.length === 3 && state.position.every(value => num(value) !== null) ? state.position.map(num) : null,
             claims: (Array.isArray(state.claims) ? state.claims : []).filter(claim => Array.isArray(claim?.box) && claim.box.length === 6 && claim.box.every(Number.isFinite)).slice(0, 6),
         };
         const before = this.bots[name];

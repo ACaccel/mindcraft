@@ -5,3 +5,5 @@ bots/*/
 keys.json
 # secrets of the deployment, which would otherwise be copied into the image
 deploy/.env
+deploy/.env.*
+deploy/viaproxy

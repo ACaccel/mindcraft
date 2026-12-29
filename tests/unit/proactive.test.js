@@ -158,6 +158,11 @@ test('with other bots in the game, what all of them see is reacted to by the one
         // what happens to this bot alone is its own
         bot.emit('entityHurt', bot.entity, { type: 'player', username: 'Steve' });
         assert.equal(claimed.length, 2);
+        // a bot that would let the event pass, here for having reacted to the same a moment ago, does not claim
+        // it: the claim would keep the other bots from it
+        bot.emit('playerJoined', { username: 'Steve' });
+        await new Promise(resolve => setTimeout(resolve, 5));
+        assert.equal(claimed.length, 2);
     } finally {
         serverProxy.getNumOtherAgents = real.others;
         serverProxy.claimEvent = real.claim;

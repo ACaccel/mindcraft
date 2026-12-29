@@ -37,7 +37,7 @@ test('six messages with nothing done are handed to a model, and held only if it 
     now = 299000;
     assert.equal(guard.quiet('bo', 'ann'), 1);
     now = 300000;
-    assert.deepEqual(guard.message('ann', 'bo', 'hello?'), { quiet: 0, judge: null }, 'after the time the messages go through again');
+    assert.deepEqual(guard.message('ann', 'bo', 'hello?'), { quiet: 0, judging: false, judge: null }, 'after the time the messages go through again');
 });
 
 test('talk that is going somewhere goes on, and is read again after as many messages, with what was settled', () => {
@@ -59,6 +59,33 @@ test('work done or a player speaking starts the count anew and lifts a hold', ()
     assert.equal(guard.quiet('ann', 'cy'), 0);
     assert.deepEqual(guard.progress('ann'), ['bo']);
     assert.equal(guard.quiet('ann', 'bo'), 0);
+});
+
+test('a reading that comes back after the bots moved on, or one of them left, holds nobody', () => {
+    const guard = new ExchangeGuard();
+    const asked = chat(guard, 6).judge;
+    guard.progress('ann');
+    assert.equal(guard.verdict('ann', 'bo', true, '', asked.epoch), 0, 'work was done while it was read');
+    assert.equal(guard.quiet('ann', 'bo'), 0);
+    // and the next suspicion is read, with nothing carried over from the talk that ended
+    const next = chat(guard, 6).judge;
+    assert.ok(next);
+    assert.equal(next.settled, '');
+    guard.remove('bo');
+    assert.equal(guard.verdict('ann', 'bo', true, '', next.epoch), 0, 'bo left while it was read');
+    assert.equal(guard.pairs.size, 0, 'and the pair is not made anew');
+    // nor does it reach the pair bo makes when it is back
+    chat(guard, 2);
+    assert.equal(guard.verdict('ann', 'bo', true, '', next.epoch), 0);
+    assert.equal(guard.quiet('ann', 'bo'), 0);
+});
+
+test('each sender\'s own settings are used for its messages and leave the others\' alone', () => {
+    const guard = new ExchangeGuard();
+    assert.equal(guard.message('ann', 'bo', 'one', { idle_messages: 0 }).judge, null);
+    assert.equal(guard.options.idle_messages, 6);
+    assert.ok(chat(guard, 6).judge);
+    assert.equal(chat(guard, 1, 6).judging, true, 'and says a reading is under way');
 });
 
 test('the same thing said a third time is suspicious before the sixth message', () => {

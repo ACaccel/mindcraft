@@ -41,6 +41,14 @@ function boardChanged() {
         for (const agent of Object.values(agent_connections)) if (agent.socket && agent.in_game) agent.socket.emit('board', snapshot);
     }, 200);
 }
+/** Forgets what the bots that are gone were doing among themselves: for another session, or the end of the server. */
+function resetBotsState() {
+    clearTimeout(board_timer);
+    board_timer = null;
+    board = new Board();
+    exchange_guard = new ExchangeGuard();
+    event_claims.clear();
+}
 /** Tells a bot something as a bot message that waits for its next prompt. */
 function tellBot(to, from, message) {
     const agent = agent_connections[to];
@@ -52,9 +60,12 @@ let exchange_guard = new ExchangeGuard();
 /** Has the bot that sent the message read a suspicious exchange, and holds the two bots' messages if it is a loop. */
 function judgeExchange(from, to, judge) {
     const sender = agent_connections[from];
+    const guard = exchange_guard;
     const done = (answer) => {
+        // the session these bots were of has ended meanwhile
+        if (exchange_guard !== guard) return;
         const { loop, settled } = readVerdict(answer);
-        const seconds = exchange_guard.verdict(from, to, loop, settled);
+        const seconds = exchange_guard.verdict(from, to, loop, settled, judge.epoch);
         console.log(`Exchange between ${from} and ${to} read as ${loop ? 'a loop' : 'talk'}${settled ? `: ${settled}` : ''}`);
         if (!seconds) return;
         for (const [name, other] of [[from, to], [to, from]]) {
@@ -81,6 +92,7 @@ function exchangeProgress(name) {
 }
 
 const event_claims = new Map(); // what every bot saw at once -> when one of them claimed the reaction to it
+const MAX_EVENT_CLAIMS = 200;
 
 // who answers a line of open chat that several bots heard
 const inGame = () => Object.keys(agent_connections).filter(name => agent_connections[name].in_game && agent_connections[name].socket);
@@ -140,6 +152,7 @@ Note from the user: ${note}` : LOADED_NOTE;
     const loaded = copy ? sessions.copySession(name, sessions.nextCopyName(name)) : name;
     await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+    resetBotsState();
     const restored = sessions.restoreSession(loaded);
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(bot_messages, restored.conversations);
@@ -182,6 +195,7 @@ async function endSessionNow(save = true, remove = false) {
     if (remove) {
         await Promise.all(Object.keys(agent_connections).map(agent => agent_control.destroyAgentAndWait(agent)));
         for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+        resetBotsState();
         for (const group of Object.keys(bot_messages)) delete bot_messages[group];
         startFirehose(firehoseInfo().file);
         io?.emit('firehose-reset');
@@ -361,6 +375,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     // Socket.io connection handling
     io.on('connection', (socket) => {
         let curAgentName = null;
+        let processName = null; // the agent whose process this is, known before it is in the game
         console.log('Client connected');
 
         agentsStatusUpdate(socket);
@@ -474,6 +489,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         socket.on('connect-agent-process', (agentName) => {
             if (agent_connections[agentName]) {
+                processName = agentName;
                 agent_connections[agentName].socket = socket;
                 agentsStatusUpdate();
             }
@@ -666,15 +682,18 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 if (!agent_connections[target]) return callback?.({ error: `There is no bot named ${target}.` });
                 names = [target];
             }
-            exchange_guard.options = { ...exchange_guard.options, ...(agent_connections[from]?.settings?.bot_exchange ?? {}) };
             const recipients = await Promise.all(names.map(name => new Promise(resolve => {
                 const agent = agent_connections[name];
                 if (!agent.socket || !agent.in_game) return resolve({ name, status: 'offline' });
                 // an exchange that is held wakes nobody: the message waits for the bot's next prompt
-                const watched = exchange_guard.message(from, name, message);
+                const watched = exchange_guard.message(from, name, message, agent_connections[from]?.settings?.bot_exchange ?? {});
                 if (watched.judge) judgeExchange(from, name, watched.judge);
-                agent.socket.timeout(3000).emit('bot-message', from, message, !!interrupt && !watched.quiet, (err, state) => {
-                    resolve(err ? { name, status: 'no answer' } : { name, ...state, ...(watched.quiet ? { held: watched.quiet } : {}) });
+                // nor does one that is being read: until it is known to be going somewhere it costs no more requests
+                const reading = !!interrupt && !watched.quiet && watched.judging;
+                agent.socket.timeout(3000).emit('bot-message', from, message, !!interrupt && !watched.quiet && !watched.judging, (err, state) => {
+                    if (err) return resolve({ name, status: 'no answer' });
+                    // the sender is told its interrupt woke nobody, and why
+                    resolve({ name, ...state, ...(watched.quiet ? { held: watched.quiet } : {}), ...(reading && !state?.refused ? { refused: 'judging' } : {}) });
                 });
             })));
             const group = messageGroup(from, target);
@@ -696,11 +715,17 @@ export function createMindServer(host_public = false, port = 8080, options = {})
 
         // something every bot saw at once, which one of them reacts to: the first to ask within the window
         socket.on('claim-event', (key, window_ms, callback) => {
+            if (!curAgentName) return callback?.(false);
             const now = Date.now();
             for (const [known, at] of event_claims) if (now - at > 10 * 60 * 1000) event_claims.delete(known);
             const window = Math.min(Math.max(Number(window_ms) || 0, 1000), 10 * 60 * 1000);
-            const won = !(now - (event_claims.get(String(key)) ?? -Infinity) < window);
-            if (won) event_claims.set(String(key), now);
+            const claim = String(key).slice(0, 300);
+            const won = !(now - (event_claims.get(claim) ?? -Infinity) < window);
+            if (won) {
+                // full of claims that still hold: the oldest gives way
+                if (event_claims.size >= MAX_EVENT_CLAIMS && !event_claims.has(claim)) event_claims.delete(event_claims.keys().next().value);
+                event_claims.set(claim, now);
+            }
             callback?.(won);
         });
 
@@ -726,7 +751,6 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             else res = { error: 'Unknown board request.' };
             if (!res.error) {
                 boardChanged();
-                if (request.op !== 'drop') exchangeProgress(name);
                 const task = res.task;
                 if (task && task.by !== name) {
                     const what = request.op === 'take' ? 'has taken' : request.op === 'drop' ? 'has given back' : 'has finished';
@@ -741,7 +765,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('chat-heard', async (speaker, text, report, callback) => {
             if (!curAgentName) return callback?.({ error: 'Only an agent can report chat.' });
             const answer = await chat_router.heard(String(speaker), String(text), { ...report, name: curAgentName });
-            callback?.({ answer, turn: answer ? chat_router.turnOf(String(speaker), String(text), curAgentName) : 0 });
+            callback?.({ answer, after: answer ? chat_router.turnOf(String(speaker), String(text), curAgentName) : [] });
         });
 
         // the records of bot messages: {group: [{time, from, to, message, interrupt, delivered, refused}]}
@@ -788,7 +812,11 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             }))));
         });
 
-        socket.on('model-request', noteModelRequest);
+        // counted for the agent of this connection, whatever name the caller gives
+        socket.on('model-request', () => {
+            const name = curAgentName ?? processName;
+            if (name) noteModelRequest(name);
+        });
 
         socket.on('bot-output', (agentName, message) => {
             io.emit('bot-output', agentName, message);
@@ -900,6 +928,7 @@ export function closeMindServer() {
     clearInterval(listenerInterval);
     clearInterval(viewInterval);
     for (const agent of Object.keys(agent_connections)) delete agent_connections[agent];
+    resetBotsState();
     for (const group of Object.keys(bot_messages)) delete bot_messages[group];
     Object.assign(session, { name: null, saved: null, world: null, autosave: false, busy: false });
     return new Promise(resolve => io.close(() => resolve()));

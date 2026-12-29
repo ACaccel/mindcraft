@@ -88,7 +88,7 @@ const settings = {
     // say in the game chat when the model requests of all bots together in the last hour reach one of these numbers.
     // Nothing is limited. [] is off. $TOTAL is the number, $BY_BOT the count of each bot
     "usage_notice": { "per_hour": [], "text": "$TOTAL model requests in the last hour: $BY_BOT" },
-    "shared_places": false, // with several bots: each is shown the facts about places the others wrote down (bots/shared/places.json)
+    "shared_places": false, // with several bots: each is shown the facts about places the others wrote down (a file per bot in bots/shared/places)
     "bot_talk": "public", // "public": what bots tell each other with messageBot is also said in the game chat. "private": it is not
     // bots that message each other without anything coming of it: after idle_messages messages with no work done
     // and no player speaking, or the same thing said repeats times, a model reads the exchange, and if it is going

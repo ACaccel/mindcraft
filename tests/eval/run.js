@@ -109,9 +109,12 @@ function makeEvalContext(world, session, transcript, names = [AGENT]) {
         untilSettled: async (timeout, quiet_ms = 8000) => {
             let quiet_since = null;
             await waitFor(() => {
-                // every bot idle, and none of them waiting for its model: the log is all of theirs together
-                const idle = Object.values(agents).every(agent => agent.state?.action?.isIdle)
-                    && !/Awaiting Claude Code response[^\n]*\n?$/.test(session.readLog().slice(-200));
+                // every bot idle, and none of them waiting for its model. The log is all of theirs together, so
+                // the last line says nothing of the others: requests begun are counted against requests ended
+                const log = session.readLog();
+                const count = (pattern) => log.match(pattern)?.length ?? 0;
+                const waiting = count(/^Awaiting Claude Code response/gm) > count(/^(Received\.|Claude Code request failed)/gm);
+                const idle = Object.values(agents).every(agent => agent.state?.action?.isIdle) && !waiting;
                 if (!idle) quiet_since = null;
                 else quiet_since ??= Date.now();
                 return quiet_since && Date.now() - quiet_since >= quiet_ms;

@@ -517,8 +517,8 @@ test('the places a bot wrote down are shown to the others, and follow its change
     const { SharedPlaces } = await import('../../src/agent/memory/shared.js');
     const os = await import('os');
     const fs = await import('fs');
-    const file = `${fs.mkdtempSync(os.tmpdir() + '/mindcraft-shared-')}/shared/places.json`;
-    const shared = new SharedPlaces(file);
+    const dir = `${fs.mkdtempSync(os.tmpdir() + '/mindcraft-shared-')}/shared/places`;
+    const shared = new SharedPlaces(dir);
     assert.equal(shared.render('bo'), '');
     const facts = [
         { category: 'place', subject: 'base', text: 'chests at (1, 64, 2)', updated: 2 },
@@ -534,14 +534,14 @@ test('the places a bot wrote down are shown to the others, and follow its change
     shared.publish('bo', [{ category: 'place', subject: 'mine', text: 'iron at (5, 20, 5)', updated: 9 }]);
     shared.publish('ann', facts.slice(0, 1));
     assert.equal(shared.render('cy'), '[places the other bots wrote down]\n- mine: iron at (5, 20, 5) (from bo)\n- base: chests at (1, 64, 2) (from ann)');
-    // a file that can not be read is left alone
-    fs.writeFileSync(file, '{ broken');
+    // each bot writes a file of its own: one bot's write can not take another's away
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['ann.json', 'bo.json']);
+    // a file that can not be read costs only that bot's places
+    fs.writeFileSync(`${dir}/bo.json`, '{ broken');
     const warn = console.warn;
     console.warn = () => {};
     try {
-        shared.publish('ann', facts);
-        assert.equal(shared.render('bo'), '');
-        assert.equal(fs.readFileSync(file, 'utf8'), '{ broken');
+        assert.equal(shared.render('cy'), '[places the other bots wrote down]\n- base: chests at (1, 64, 2) (from ann)');
     } finally {
         console.warn = warn;
     }

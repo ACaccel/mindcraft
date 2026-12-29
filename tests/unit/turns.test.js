@@ -341,7 +341,7 @@ agentTest('open chat with other bots about is answered only when the MindServer 
     agent.spoken_to_at = {};
     try {
         let reported;
-        serverProxy.routeChat = (speaker, text, report) => { reported = report; return Promise.resolve({ answer: false, turn: 0 }); };
+        serverProxy.routeChat = (speaker, text, report) => { reported = report; return Promise.resolve({ answer: false, after: [] }); };
         agent.bot.players.steve = { entity: { position: new Vec3(0, 64, 5), yaw: 0, pitch: 0 } }; // five blocks south, looking north at the agent
         await agent.routeOpenChat('steve', 'dig here');
         assert.deepEqual(answered, []);
@@ -358,16 +358,20 @@ agentTest('open chat with other bots about is answered only when the MindServer 
         agent.flushBotMessages();
         assert.equal(agent.history.turns.length, turns);
 
-        serverProxy.routeChat = () => Promise.resolve({ answer: true, turn: 0 });
+        serverProxy.routeChat = () => Promise.resolve({ answer: true, after: [] });
         await agent.routeOpenChat('steve', 'come');
         assert.deepEqual(answered, ['steve: come']);
 
         // answering after another bot: it waits for that bot to speak, and has what it said in front of its turn
         const is_other = serverProxy.isOtherAgent;
-        serverProxy.isOtherAgent = (name) => name === 'Other_ac';
-        serverProxy.routeChat = () => Promise.resolve({ answer: true, turn: 1 });
+        serverProxy.isOtherAgent = (name) => name.endsWith('_ac');
+        serverProxy.routeChat = () => Promise.resolve({ answer: true, after: ['Other_ac'] });
         try {
             const waiting = agent.routeOpenChat('steve', 'you two, split it');
+            await new Promise(resolve => setTimeout(resolve, 300));
+            // a third bot speaking, and a message to a bot shown in chat, are not the answer it waits for
+            await agent.routeOpenChat('Third_ac', 'Done!');
+            await agent.routeOpenChat('Other_ac', '@Testy_ac you take the east half');
             await new Promise(resolve => setTimeout(resolve, 300));
             assert.equal(answered.length, 1);
             await agent.routeOpenChat('Other_ac', 'I take the west half');
@@ -407,13 +411,14 @@ agentTest('the board is told the goal, the action and its places, and an action 
         assert.equal(sent.length, 1, 'the same state is not sent again');
 
         serverProxy.board = { bots: { other_bot: { action: 'fillBlocks', claims: [{ box: [0, 60, 0, 4, 60, 4] }] } }, tasks: [] };
-        let during;
         const run = agent.actions.runAction;
-        agent.actions.runAction = async () => { during = agent.boardState(); return { success: true, message: 'Dug.' }; };
-        agent.isIdle = () => false;
-        const message = await getCommand('!fillBlocks').perform(agent, 'air', 2, 60, 2, 6, 60, 6).finally(() => { agent.actions.runAction = run; delete agent.isIdle; });
-        assert.equal(during.action, 'fillBlocks');
-        assert.deepEqual(during.claims, [{ box: [2, 60, 2, 6, 60, 6] }]);
+        agent.actions.runAction = async () => ({ success: true, message: 'Dug.' });
+        const before = sent.length;
+        const message = await getCommand('!fillBlocks').perform(agent, 'air', 2, 60, 2, 6, 60, 6).finally(() => { agent.actions.runAction = run; });
+        // the board hears of the action before it starts, with its place, and that it is over after
+        assert.equal(sent[before].action, 'fillBlocks');
+        assert.deepEqual(sent[before].claims, [{ box: [2, 60, 2, 6, 60, 6] }]);
+        assert.equal(sent.at(-1).action, '');
         assert.match(message, /Dug\.\nNote: other_bot is working at \(0, 60, 0\) to \(4, 60, 4\) \(fillBlocks\)/);
         assert.equal(agent.current_command, null);
     } finally {

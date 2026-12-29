@@ -963,7 +963,7 @@ export class Agent {
         const intent = this.intent?.current;
         const hand = this.intent?.stepInHand?.();
         const active = this.self_prompter?.isActive();
-        const command = this.isIdle() ? null : this.current_command;
+        const command = this.current_command;
         const position = this.bot?.entity?.position;
         return {
             goal: active ? (intent?.goal ?? this.self_prompter.prompt ?? '') : '',
@@ -1004,7 +1004,7 @@ export class Agent {
         // without the MindServer's word only a line that names this agent is surely for it
         const answer = routed ? routed.answer : mentions(message, [this.name, ...nicknames]);
         if (answer) {
-            if (routed?.turn > 0) await this.waitTurn(routed.turn);
+            if (routed?.after.length > 0) await this.waitTurn(routed.after);
             return this.respondFunc(username, message);
         }
         this.heard.push({ from: username, message });
@@ -1015,17 +1015,20 @@ export class Agent {
      * A line meant for several bots is answered by one after the other, as people asked together do: answering at
      * the same moment, two bots took the same half of a job. Waits until the bots before this one have spoken, and
      * keeps what they said for the prompt. A bot that says nothing is not waited for longer than ten seconds.
-     * @param {number} turn - how many bots answer before this one.
+     * @param {string[]} before - the bots that answer before this one.
      */
-    async waitTurn(turn) {
+    async waitTurn(before) {
         const spoken = new Set();
         const said = (name, message) => {
+            // what a third bot says meanwhile is not the answer waited for, nor is a message to a bot shown in
+            // chat: that one arrives by itself
+            if (!before.includes(name) || message.startsWith('@')) return;
             spoken.add(name);
             this.heard.push({ from: name, message });
         };
         this.turn_waits.add(said);
-        const until = Date.now() + Math.min(turn * TURN_WAIT_MS, 3 * TURN_WAIT_MS);
-        while (spoken.size < turn && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 200));
+        const until = Date.now() + Math.min(before.length, 3) * TURN_WAIT_MS;
+        while (spoken.size < before.length && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 200));
         // what it sent with its answer, a message to this bot among it, is given a moment to arrive
         if (spoken.size) await new Promise(resolve => setTimeout(resolve, 1000));
         this.turn_waits.delete(said);

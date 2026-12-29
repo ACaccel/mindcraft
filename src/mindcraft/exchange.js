@@ -16,12 +16,15 @@ export class ExchangeGuard {
     constructor(options = {}, now = () => Date.now()) {
         this.options = { ...DEFAULTS, ...options };
         this.now = now;
-        this.pairs = new Map(); // "a|b" -> {run: [{from, text}], quiet_until, judging, settled}
+        // "a|b" -> {run: [{from, text}], quiet_until, judging, settled, epoch, quiet_secs}. epoch grows whenever the
+        // run starts anew, so that a reading asked for before then is told from one of the run as it is now
+        this.pairs = new Map();
+        this.next_epoch = 1; // never given twice: a pair made anew after a bot left has no epoch of the old one
     }
 
     _pair(a, b) {
         const key = pairKey(a, b);
-        if (!this.pairs.has(key)) this.pairs.set(key, { run: [], quiet_until: 0, judging: false, settled: '' });
+        if (!this.pairs.has(key)) this.pairs.set(key, { run: [], quiet_until: 0, judging: false, settled: '', epoch: this.next_epoch++, quiet_secs: this.options.quiet_secs });
         return this.pairs.get(key);
     }
 
@@ -33,22 +36,27 @@ export class ExchangeGuard {
 
     /**
      * Records a message from one bot to another.
-     * @returns {{quiet: number, judge: {transcript: string, settled: string} | null}} quiet is the seconds the pair's
-     *   messages are still held for, 0 if they are not. judge is set when the run has become suspicious and nobody
-     *   is reading it yet: the caller has a model read the transcript and reports back with verdict().
+     * @param {Object} [own] - the sender's settings, which go before the guard's: bots may be set differently.
+     * @returns {{quiet: number, judging: boolean, judge: {transcript: string, settled: string, epoch: number} | null}}
+     *   quiet is the seconds the pair's messages are still held for, 0 if they are not. judge is set when the run
+     *   has become suspicious and nobody is reading it yet: the caller has a model read the transcript and reports
+     *   back with verdict(), giving the epoch along. judging says a reading is under way: until it is known what
+     *   the exchange is, its messages should wake nobody.
      */
-    message(from, to, text) {
+    message(from, to, text, own = {}) {
+        const options = { ...this.options, ...own };
         const pair = this._pair(from, to);
         const quiet = this.quiet(from, to);
-        if (this.options.idle_messages <= 0) return { quiet: 0, judge: null };
-        if (quiet > 0) return { quiet, judge: null };
+        if (options.idle_messages <= 0) return { quiet: 0, judging: false, judge: null };
+        if (quiet > 0) return { quiet, judging: false, judge: null };
+        pair.quiet_secs = options.quiet_secs;
         pair.run.push({ from, text: String(text) });
         if (pair.run.length > MAX_RUN) pair.run.shift();
         const same = pair.run.filter(said => nearlySame(said.text, String(text))).length;
-        const suspicious = pair.run.length >= this.options.idle_messages || same >= this.options.repeats;
-        if (!suspicious || pair.judging) return { quiet: 0, judge: null };
+        const suspicious = pair.run.length >= options.idle_messages || same >= options.repeats;
+        if (!suspicious || pair.judging) return { quiet: 0, judging: pair.judging, judge: null };
         pair.judging = true;
-        return { quiet: 0, judge: { transcript: pair.run.map(said => `${said.from}: ${said.text}`).join('\n'), settled: pair.settled } };
+        return { quiet: 0, judging: true, judge: { transcript: pair.run.map(said => `${said.from}: ${said.text}`).join('\n'), settled: pair.settled, epoch: pair.epoch } };
     }
 
     /**
@@ -56,10 +64,13 @@ export class ExchangeGuard {
      * @param {boolean} loop - true if the bots are getting nowhere.
      * @param {string} settled - for an exchange that is going somewhere, what has been settled so far: the next
      *   reading is asked what came after that.
+     * @param {number} [epoch] - as message() gave it. A reading of a run that has since started anew, because a bot
+     *   did something or left, says nothing about the bots now and is dropped.
      * @returns {number} the seconds the pair's messages are held for, 0 if they are not.
      */
-    verdict(a, b, loop, settled = '') {
-        const pair = this._pair(a, b);
+    verdict(a, b, loop, settled = '', epoch = undefined) {
+        const pair = this.pairs.get(pairKey(a, b));
+        if (!pair || (epoch !== undefined && epoch !== pair.epoch)) return 0;
         pair.judging = false;
         pair.run = [];
         if (!loop) {
@@ -67,8 +78,8 @@ export class ExchangeGuard {
             return 0;
         }
         pair.settled = '';
-        pair.quiet_until = this.now() + this.options.quiet_secs * 1000;
-        return this.options.quiet_secs;
+        pair.quiet_until = this.now() + pair.quiet_secs * 1000;
+        return pair.quiet_secs;
     }
 
     /**
@@ -84,6 +95,10 @@ export class ExchangeGuard {
             if (pair.quiet_until > this.now()) freed.push(members.find(member => member !== name));
             pair.run = [];
             pair.quiet_until = 0;
+            // what was settled belonged to the talk that is over, and so does a reading still under way
+            pair.settled = '';
+            pair.judging = false;
+            pair.epoch = this.next_epoch++;
         }
         return freed;
     }

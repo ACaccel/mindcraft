@@ -22,12 +22,18 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         const broke_before = agent.ledger?.mark();
         // what the other bots are shown of this action, and whether it works where one of them does
         const names = Object.keys(actionsList.find(action => action.perform === wrappedAction).params ?? {});
-        agent.current_command = { name: actionLabel, params: Object.fromEntries(names.map((name, i) => [name, args[i]])) };
+        const command = { name: actionLabel, params: Object.fromEntries(names.map((name, i) => [name, args[i]])) };
+        agent.current_command = command;
         const shared = sharedPlaces(agent);
         agent.reportBoard?.();
-        const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
-        if (agent.current_command?.name === actionLabel) agent.current_command = null;
-        agent.reportBoard?.();
+        let code_return;
+        try {
+            code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
+        } finally {
+            // only its own: an action that took this one's place has put its command there
+            if (agent.current_command === command) agent.current_command = null;
+            agent.reportBoard?.();
+        }
         // an action that did its work is what tells talk between bots that leads somewhere from talk that does not
         if (code_return.success && code_return.result !== false && !code_return.interrupted) serverProxy.reportProgress();
         if (shared && typeof code_return.message === 'string') code_return.message += `\n${shared}`;
@@ -570,12 +576,18 @@ export const actionsList = [
             if (res.error) return `Message not sent: ${res.error}`;
             if (res.recipients.length === 0) return 'Message not sent: there are no other bots in the game.';
             // players see what bots tell each other, unless that is turned off
-            if (settings.bot_talk !== 'private') agent.openChat(`@${target === '*' ? 'all' : target} ${message}`);
             const held = res.recipients.filter(recipient => recipient.held);
+            // players see what bots tell each other, unless that is turned off. Not a message that is held for
+            // every bot it went to: that exchange was stopped for filling the chat
+            if (settings.bot_talk !== 'private' && res.recipients.some(recipient => !recipient.held && recipient.status !== 'offline' && recipient.status !== 'no answer')) agent.openChat(`@${target === '*' ? 'all' : target} ${message}`);
+            let held_note = '';
             if (held.length > 0) {
-                return `Message kept for their next prompt, it wakes nobody: you and ${held.map(recipient => recipient.name).join(', ')} have been messaging back and forth without anything coming of it, `
+                held_note = `${held.length < res.recipients.length ? `For ${held.map(recipient => recipient.name).join(', ')} the message` : 'Message'} kept for their next prompt, it wakes nobody: you and ${held.map(recipient => recipient.name).join(', ')} have been messaging back and forth without anything coming of it, `
                     + `and for ${Math.ceil(Math.max(...held.map(recipient => recipient.held)) / 60)} more minute(s) messages between you are held. Get on with your own work. `
                     + 'This ends early when a player speaks to either of you or either of you gets something done.';
+                if (held.length === res.recipients.length) return held_note;
+                res.recipients = res.recipients.filter(recipient => !recipient.held);
+                held_note = '\n' + held_note;
             }
             if (res.recipients.length > 1) {
                 // to several bots: one short line for each state they are in, not a sentence for each bot
@@ -587,6 +599,7 @@ export const actionsList = [
                     else if (refused === 'quiet') state = 'Not interrupted (told to be quiet)';
                     else if (refused === 'turn') state = 'Not interrupted (no turn taken since your last interrupt)';
                     else if (refused === 'cooldown') state = 'Not interrupted (you interrupted them a moment ago)';
+                    else if (refused === 'judging') state = 'Not interrupted (your messages with them are being checked for going in circles)';
                     else if (status === 'acting' && action !== 'its goal') state = 'Busy, will see it when done';
                     else if (status === 'idle') state = "Idle, won't see it until woken";
                     else state = 'Will see it with their next prompt';
@@ -594,7 +607,7 @@ export const actionsList = [
                 }
                 const names = (list) => list.length > 6 ? `${list.slice(0, 6).join(', ')} and ${list.length - 6} more` : list.join(', ');
                 return `Message sent to ${res.recipients.length} bots${interrupt ? ' with interrupt' : ''}. `
-                    + [...groups].map(([state, list]) => `${state}: ${names(list)}.`).join(' ');
+                    + [...groups].map(([state, list]) => `${state}: ${names(list)}.`).join(' ') + held_note;
             }
             const told = res.recipients.map(({ name, status, action, refused, wait }) => {
                 if (status === 'offline' || status === 'no answer') return `${name} is not in the game and did not get it`;
@@ -605,12 +618,13 @@ export const actionsList = [
                 if (refused === 'quiet') not_woken = `${name} was not interrupted: they have been told to be quiet and take no interrupts. `;
                 else if (refused === 'turn') not_woken = `${name} was not interrupted, since they have not taken a turn since your last interrupt. `;
                 else if (refused === 'cooldown') not_woken = `${name} was not interrupted, since you interrupted them a moment ago (${wait} s until you can again). `;
+                else if (refused === 'judging') not_woken = `${name} was not interrupted: you two have messaged back and forth for a while with nothing done, and it is being checked whether that is going anywhere. `;
                 if (status === 'acting' && action === 'its goal') return `${not_woken}${name} is working on a goal, they will see your message with their next prompt`;
                 if (status === 'acting') return `${not_woken}${name} is ${doing}, they will see your message when done`;
                 if (status === 'thinking') return `${not_woken}${name} is mid-turn, they will see your message with their next prompt, if they take one`;
                 return `${not_woken}${name} is idle, they won't see your message until woken`;
             });
-            return `Message sent${interrupt ? ' with interrupt' : ''}. ${told.join('. ')}.`;
+            return `Message sent${interrupt ? ' with interrupt' : ''}. ${told.join('. ')}.${held_note}`;
         }
     },
     {

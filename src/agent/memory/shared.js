@@ -1,29 +1,41 @@
 /* global process */
-import { writeFileSync, readFileSync, existsSync, mkdirSync, renameSync } from 'fs';
+import { writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, renameSync } from 'fs';
 import path from 'path';
 
 const MAX_CHARS = 4000;
 
 /**
- * The places every bot knows of, in one file all of them read: where the base is, what the chests hold. Each bot
+ * The places every bot knows of, in a folder all of them read: where the base is, what the chests hold. Each bot
  * keeps its own facts; the ones about places are copied here whenever they change, and a bot is shown the places
  * the others wrote down that it has no fact about itself. A new bot knows its way around from its first turn.
  */
 export class SharedPlaces {
-    constructor(file_path = './bots/shared/places.json') {
-        this.file_path = file_path;
+    /** @param {string} dir - holds a file per bot, which only that bot writes: two bots can not undo each other's. */
+    constructor(dir = './bots/shared/places') {
+        this.dir = dir;
     }
 
-    _read() {
-        if (!existsSync(this.file_path)) return [];
+    _file(name) {
+        return path.join(this.dir, `${name.replace(/[^\w-]/g, '_')}.json`);
+    }
+
+    _readFile(file) {
         try {
-            const places = JSON.parse(readFileSync(this.file_path, 'utf8')).places;
-            return Array.isArray(places) ? places.filter(place => place && typeof place.by === 'string' && typeof place.text === 'string') : [];
+            const places = JSON.parse(readFileSync(file, 'utf8')).places;
+            return Array.isArray(places) ? places.filter(place => place && typeof place.text === 'string') : [];
         } catch (err) {
-            // another bot may be writing it this moment, and nothing here is worth stopping for
-            console.warn(`Could not read the shared places in ${this.file_path}: ${err.message}`);
-            return null;
+            // nothing here is worth stopping for
+            console.warn(`Could not read the shared places in ${file}: ${err.message}`);
+            return [];
         }
+    }
+
+    /** The places of every bot but the one named, each with the bot it is from. */
+    _others(name) {
+        if (!existsSync(this.dir)) return [];
+        const own = path.basename(this._file(name));
+        return readdirSync(this.dir).filter(file => file.endsWith('.json') && file !== own)
+            .flatMap(file => this._readFile(path.join(this.dir, file)).map(place => ({ ...place, by: file.slice(0, -5) })));
     }
 
     /**
@@ -32,17 +44,15 @@ export class SharedPlaces {
      * @param {{category: string, subject: string, text: string, updated: number}[]} facts - all its facts.
      */
     publish(name, facts) {
-        const all = this._read();
-        if (all === null) return;
-        const mine = facts.filter(fact => fact.category === 'place').map(fact => ({ by: name, subject: fact.subject ?? '', text: fact.text, updated: fact.updated ?? 0 }));
-        const before = all.filter(place => place.by === name);
+        const file = this._file(name);
+        const mine = facts.filter(fact => fact.category === 'place').map(fact => ({ subject: fact.subject ?? '', text: fact.text, updated: fact.updated ?? 0 }));
+        const before = existsSync(file) ? this._readFile(file) : [];
         if (JSON.stringify(before) === JSON.stringify(mine)) return;
-        const places = [...all.filter(place => place.by !== name), ...mine];
-        mkdirSync(path.dirname(this.file_path), { recursive: true });
+        mkdirSync(this.dir, { recursive: true });
         // written whole to another name first, so that a bot reading meanwhile never finds half a file
-        const part = `${this.file_path}.${process.pid}.tmp`;
-        writeFileSync(part, JSON.stringify({ places }, null, 2));
-        renameSync(part, this.file_path);
+        const part = `${file}.${process.pid}.tmp`;
+        writeFileSync(part, JSON.stringify({ places: mine }, null, 2));
+        renameSync(part, file);
     }
 
     /**
@@ -52,7 +62,7 @@ export class SharedPlaces {
      * @returns {string} empty if there is nothing to add.
      */
     render(name, own_subjects = []) {
-        const places = (this._read() ?? []).filter(place => place.by !== name && !own_subjects.includes(place.subject))
+        const places = this._others(name).filter(place => !own_subjects.includes(place.subject))
             .sort((a, b) => b.updated - a.updated);
         const lines = [];
         let chars = 0;

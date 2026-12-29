@@ -39,7 +39,7 @@ const HOUR_MS = 3600000;
 const STALE_MS = 120000; // an event that waited longer than this is no longer news
 const JOIN_GRACE_MS = 10000; // every player already online is reported as joining right after the spawn
 // events every bot gets at the same moment, and for how long one bot's claim on the reaction holds
-const SHARED_EVENTS = { player_joined: 30000, player_left: 30000, player_died: 30000, nightfall: 60000, idle: 5 * 60000 };
+const SHARED_EVENTS = { player_joined: 30000, player_left: 30000, nightfall: 60000, idle: 5 * 60000 };
 const NIGHTFALL = 12000;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -91,13 +91,18 @@ export class ProactiveGate {
      * @returns {'prompt' | 'queue' | 'drop'} for 'prompt' the caller has to call record() when it sends.
      */
     offer(type, state) {
-        if (!this.limits.events[type] || state.quiet || !state.human_online || this._capped()) return 'drop';
+        if (!this.wouldTake(type, state)) return 'drop';
         const now = this.now();
-        const last = this.offered.get(type);
-        if (last !== undefined && now - last < this.limits.event_cooldown_secs * 1000) return 'drop';
         this.offered.set(type, now);
         if (type === 'attacked') return 'prompt';
         return state.busy || this._tooSoon() ? 'queue' : 'prompt';
+    }
+
+    /** @returns {boolean} whether offer() would take the event now. Changes nothing. */
+    wouldTake(type, state) {
+        if (!this.limits.events[type] || state.quiet || !state.human_online || this._capped()) return false;
+        const last = this.offered.get(type);
+        return last === undefined || this.now() - last >= this.limits.event_cooldown_secs * 1000;
     }
 
     /** Notes that a prompt was sent now. */
@@ -300,6 +305,8 @@ export class Proactive {
         // of them saying hello costs a request each
         const shared = SHARED_EVENTS[type];
         if (shared && serverProxy.getNumOtherAgents() > 0) {
+            // a bot that would let the event pass does not ask for it: its claim would keep the others from it
+            if (!this.gate.wouldTake(type, this._state())) return;
             const key = type === 'idle' || type === 'nightfall' ? type : `${type}|${line}`;
             serverProxy.claimEvent(key, shared).then(won => { if (won) this._offer(type, line); });
             return;

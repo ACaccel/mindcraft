@@ -77,7 +77,7 @@ test('every request is reported, one that fails or gives no usage too', async ()
     assert.deepEqual(reported, [['model-request', 'ann'], ['model-request', 'ann']]);
 });
 
-const PORT = 8143;
+const PORT = 8149;
 mindserver.createMindServer(false, PORT);
 const sockets = [];
 after(async () => { sockets.forEach(socket => socket.close()); await mindserver.closeMindServer(); });
@@ -99,7 +99,8 @@ test('the MindServer has one agent in the game say it, the reporting one if it c
     const bo = await fakeAgent('bo', true);
     const cy = await fakeAgent('cy', false); // not in the game
     const report = async (agent, name) => {
-        agent.socket.emit('model-request', name);
+        // the name given is not what counts: a request is the connection's own
+        agent.socket.emit('model-request', name === 'ann' ? 'bo' : name);
         await new Promise(resolve => setTimeout(resolve, 50));
     };
     await report(ann, 'ann');

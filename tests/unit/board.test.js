@@ -23,6 +23,10 @@ test('the places a command works on are read from its params', () => {
     assert.deepEqual(claimsOf({ target: '(-44, 36, -89)', closeness: 3 }), [{ box: [-44, 36, -89, -44, 36, -89] }]);
     assert.deepEqual(claimsOf({ prompt: 'dig from (1, 2, 3) to (4, 5, 6)' }).map(claim => claim.box[0]), [1, 4]);
     assert.deepEqual(claimsOf({ type: 'oak_log', num: 8 }), []);
+    // a param left out is no coordinate: null and '' would read as 0
+    assert.deepEqual(claimsOf({ x: null, y: '', z: false }), []);
+    assert.deepEqual(claimsOf(null), []);
+    assert.deepEqual(claimsOf({ x: '3', y: 4, z: -5 }), [{ box: [3, 4, -5, 3, 4, -5] }]);
     assert.deepEqual(claimsOf(undefined), []);
 });
 

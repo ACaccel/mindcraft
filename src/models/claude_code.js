@@ -50,7 +50,7 @@ export class ClaudeCode {
             console.log('Received.');
             return res;
         } catch (err) {
-            console.log(err.message);
+            console.log(`Claude Code request failed: ${err.message}`);
             if (err.code === 'ENOENT') {
                 console.log(`Claude Code was not found at "${this.cli}". Install it, or set params.cli_path in the profile.`);
             } else if (/not logged in|\/login|authentication/i.test(err.message)) {

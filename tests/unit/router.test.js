@@ -77,10 +77,20 @@ test('bots that answer one line are given turns', async () => {
     const router = new ChatRouter({ wait_ms: 5000, expected: () => 2 });
     const answers = await Promise.all([router.heard('steve', '大家過來', konata()), router.heard('steve', '大家過來', kagami())]);
     assert.deepEqual(answers, [true, true]);
-    assert.deepEqual([router.turnOf('steve', '大家過來', 'Konata_ac'), router.turnOf('steve', '大家過來', 'Kagami_ac')].sort(), [0, 1]);
+    const first = ['Konata_ac', 'Kagami_ac'].find(name => router.turnOf('steve', '大家過來', name).length === 0);
+    const second = first === 'Konata_ac' ? 'Kagami_ac' : 'Konata_ac';
+    assert.deepEqual(router.turnOf('steve', '大家過來', second), [first]);
     // one that heard the line late answers after both; a line nobody reported has no turns
-    assert.equal(router.turnOf('steve', '大家過來', 'Tsukasa_ac'), 2);
-    assert.equal(router.turnOf('steve', 'something else', 'Konata_ac'), 0);
+    assert.deepEqual(router.turnOf('steve', '大家過來', 'Tsukasa_ac'), [first, second]);
+    assert.deepEqual(router.turnOf('steve', 'something else', 'Konata_ac'), []);
+});
+
+test('the same words said again a moment later are answered again', async () => {
+    const router = new ChatRouter({ wait_ms: 5000, expected: () => 2 });
+    const once = await Promise.all([router.heard('steve', 'hi', konata({ idle: true })), router.heard('steve', 'hi', kagami())]);
+    const again = await Promise.all([router.heard('steve', 'hi', konata({ idle: true })), router.heard('steve', 'hi', kagami())]);
+    assert.deepEqual(once, [true, false]);
+    assert.deepEqual(again, [true, false]);
 });
 
 test('with every bot heard from the choice does not wait', async () => {
@@ -117,13 +127,13 @@ test('the MindServer answers each agent that heard a line, and takes its name fr
         ask(ann, 'dig here', { name: 'Bo_ac', nicknames: [], distance: 3 }),
         ask(bo, 'dig here', { nicknames: [], distance: 8 }),
     ]);
-    assert.deepEqual([a, b], [{ answer: true, turn: 0 }, { answer: false, turn: 0 }]);
+    assert.deepEqual([a, b], [{ answer: true, after: [] }, { answer: false, after: [] }]);
     const [c, d] = await Promise.all([ask(ann, 'bo_ac dig here', { distance: 3 }), ask(bo, 'bo_ac dig here', { distance: 8 })]);
-    assert.deepEqual([c, d], [{ answer: false, turn: 0 }, { answer: true, turn: 0 }]);
+    assert.deepEqual([c, d], [{ answer: false, after: [] }, { answer: true, after: [] }]);
     // both are spoken to: one answers after the other
     const [e, f] = await Promise.all([ask(ann, 'everyone dig here', { distance: 3 }), ask(bo, 'everyone dig here', { distance: 8 })]);
     assert.deepEqual([e.answer, f.answer], [true, true]);
-    assert.deepEqual([e.turn, f.turn].sort(), [0, 1]);
+    assert.deepEqual([e.after, f.after].sort((x, y) => x.length - y.length), [[], [e.after.length ? 'Bo_ac' : 'Ann_ac']]);
     // a page, which is no agent, is refused
     const page = connect(`http://localhost:${PORT}`);
     sockets.push(page);
