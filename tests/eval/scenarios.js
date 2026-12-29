@@ -279,4 +279,51 @@ export const scenarios = [
             if (!/Image analysis:/.test(w.readLog())) throw new Error('it named the letter without looking at the wall');
         },
     },
+    {
+        name: 'writes code for a chequered floor',
+        timeout: 8 * MINUTE,
+        player_at: [2, 0, 5],
+        setup: async (w) => {
+            await w.command(`/give ${w.agent_name} white_wool 16`);
+            await w.command(`/give ${w.agent_name} black_wool 16`);
+        },
+        run: async (w) => {
+            await w.say(`寫一段程式（newAction）在地面上鋪一塊 5x5 的棋盤格：從 ${abs(w, 4, 0, 8)} 到 ${abs(w, 8, 0, 12)}，${abs(w, 4, 0, 8)} 那格放白色羊毛，相鄰的格子黑白交錯。材料在你身上。`);
+            const wrong = () => {
+                const off = [];
+                for (let x = 4; x <= 8; x++) for (let z = 8; z <= 12; z++) {
+                    const want = (x + z) % 2 === 0 ? 'white_wool' : 'black_wool';
+                    if (nameAt(w, x, 0, z) !== want) off.push(`${abs(w, x, 0, z)} is ${nameAt(w, x, 0, z)}`);
+                }
+                return off;
+            };
+            await w.until(() => wrong().length === 0, 7 * MINUTE, 'the chequered floor to be laid').catch(() => {
+                throw new Error(`${wrong().length} of 25 squares are wrong: ${wrong().slice(0, 4).join(', ')}`);
+            });
+            return 'compare how long the code requests take between runs';
+        },
+    },
+    {
+        name: 'writes code for a stepped pyramid',
+        timeout: 8 * MINUTE,
+        player_at: [2, 0, 5],
+        setup: async (w) => {
+            await w.command(`/give ${w.agent_name} cobblestone 48`);
+        },
+        run: async (w) => {
+            await w.say(`寫一段程式（newAction）用鵝卵石蓋一座三層的實心金字塔：底層 5x5 從 ${abs(w, 4, 0, 8)} 到 ${abs(w, 8, 0, 12)}，第二層 3x3 在正中間，最上面正中間 1 格。材料在你身上。`);
+            const wrong = () => {
+                const off = [];
+                for (let y = 0; y <= 2; y++) for (let x = 4; x <= 8; x++) for (let z = 8; z <= 12; z++) {
+                    const inside = Math.abs(x - 6) <= 2 - y && Math.abs(z - 10) <= 2 - y;
+                    const name = nameAt(w, x, y, z);
+                    if ((name === 'cobblestone') !== inside) off.push(`${abs(w, x, y, z)} is ${name}`);
+                }
+                return off;
+            };
+            await w.until(() => wrong().length === 0, 7 * MINUTE, 'the pyramid to be built').catch(() => {
+                throw new Error(`${wrong().length} blocks are wrong: ${wrong().slice(0, 4).join(', ')}`);
+            });
+        },
+    },
 ];
