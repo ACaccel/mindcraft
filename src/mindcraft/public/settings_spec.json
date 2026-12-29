@@ -9,6 +9,11 @@
         "description": "The version of Minecraft to use. Set to 'auto' to automatically detect the version.",
         "default": "auto"
     },
+    "version_proxy": {
+        "type": "boolean",
+        "description": "The bot reaches the server through a proxy that translates the game version, such as ViaProxy: minecraft_version is used as it is and not compared with the server's",
+        "default": false
+    },
     "host": {
         "type": "string",
         "description": "The minecraft server host address to connect to",

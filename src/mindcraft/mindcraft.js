@@ -43,17 +43,21 @@ export async function createAgent(settings, options = {}) {
     }
 
     try {
-        try {
-            const server = await getServer(settings.host, settings.port, settings.minecraft_version);
-            settings.host = server.host;
-            settings.port = server.port;
-            settings.minecraft_version = server.version;
-        } catch (error) {
-            console.warn(`Error getting server:`, error);
-            if (settings.minecraft_version === "auto") {
-                settings.minecraft_version = null;
+        // Behind a proxy that translates the game version, the version the server reports is not the one the bot
+        // has to speak, and the address is the proxy's: there is nothing to look up or to compare.
+        if (!settings.version_proxy) {
+            try {
+                const server = await getServer(settings.host, settings.port, settings.minecraft_version);
+                settings.host = server.host;
+                settings.port = server.port;
+                settings.minecraft_version = server.version;
+            } catch (error) {
+                console.warn(`Error getting server:`, error);
+                if (settings.minecraft_version === "auto") {
+                    settings.minecraft_version = null;
+                }
+                console.warn(`Attempting to connect anyway...`);
             }
-            console.warn(`Attempting to connect anyway...`);
         }
 
         const agentProcess = new AgentProcess(agent_name, mindserver_port);

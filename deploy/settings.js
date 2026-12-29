@@ -5,6 +5,7 @@ const PROFILES_DIR = '/tmp/profiles';
 
 const settings = {
     "minecraft_version": "1.21.6", // the proxy translates this to the server's version // or specific version like "1.21.6"
+    "version_proxy": true, // the server is reached through a proxy that translates the game version: minecraft_version is used as it is
     "host": "viaproxy", // the proxy service in compose.yml // or "localhost", "your.ip.address.here"
     "port": 25568, // set to -1 to automatically scan for open ports
     "auth": "offline", // or "microsoft"

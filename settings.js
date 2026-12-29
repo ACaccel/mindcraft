@@ -1,5 +1,6 @@
 const settings = {
     "minecraft_version": "auto", // or specific version like "1.21.6"
+    "version_proxy": false, // the server is reached through a proxy that translates the game version: minecraft_version is used as it is
     "host": "127.0.0.1", // or "localhost", "your.ip.address.here"
     "port": 55916, // set to -1 to automatically scan for open ports
     "auth": "offline", // or "microsoft"
