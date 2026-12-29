@@ -70,6 +70,12 @@ class MindServerProxy {
             }
         });
 
+        // words of the MindServer's own, such as the usage notice. Only said: the model is not asked and its history
+        // does not get them
+        this.socket.on('say', (text) => {
+            this.agent?.openChat(text).catch(error => console.error('Error saying a MindServer message:', error));
+        });
+
         this.socket.on('get-status', (callback) => {
             callback?.(this.agent?.getStatus?.() ?? { status: 'no answer' });
         });
@@ -202,6 +208,11 @@ class MindServerProxy {
     /** How many other agents are in the game now. One that is stopped or still joining does not count. */
     getNumOtherAgents() {
         return this.agents.filter(a => a.in_game && a.name !== this.agent?.name).length;
+    }
+
+    /** Tells the MindServer that a model request was made, which it counts for the usage notice. */
+    reportModelRequest(name) {
+        this.socket?.emit('model-request', name);
     }
 
     login() {

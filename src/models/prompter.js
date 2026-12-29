@@ -5,6 +5,7 @@ import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns, CACHE_BREAK } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
+import { serverProxy } from '../agent/mindserver_proxy.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -263,6 +264,8 @@ export class Prompter {
     async _ask(model, kind, request) {
         model.last_usage = null;
         const began = Date.now();
+        // before the answer: a request that fails was made all the same
+        serverProxy.reportModelRequest(this.agent.name);
         const response = await request();
         const usage = model.last_usage;
         if (usage) {

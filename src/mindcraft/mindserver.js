@@ -10,6 +10,7 @@ import { startFirehose, resumeFirehose, firehoseInfo, logEvent, firehosePage, sa
 import * as sessions from './sessions.js';
 import { historyPage, historyLength } from './bot_history.js';
 import { ChatRouter } from './router.js';
+import { UsageWatch, fillUsageNotice } from './usage_watch.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Mindserver is:
@@ -163,6 +164,21 @@ function runAutosave(on) {
     io?.emit('session-status', sessionStatus());
 }
 
+// The model requests of all agents in the last hour. In memory only: a restarted MindServer counts from nothing.
+let usage_watch = new UsageWatch();
+
+/** Counts a request of this agent, and has one agent in the game say so when a threshold of its settings is crossed. */
+function noteModelRequest(name) {
+    if (!agent_connections[name]) return;
+    const notice = agent_connections[name].settings.usage_notice;
+    const crossed = usage_watch.record(name, notice?.per_hour);
+    if (!crossed) return;
+    const text = fillUsageNotice(notice.text, crossed);
+    console.log(`Usage notice (${crossed.threshold} requests an hour): ${text}`);
+    const speaker = [agent_connections[name], ...Object.values(agent_connections)].find(agent => agent.in_game && agent.socket);
+    speaker?.socket.emit('say', text);
+}
+
 class AgentConnection {
     constructor(settings) {
         this.socket = null;
@@ -201,6 +217,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
     // often autosave saves, and agent_control stands in for what starts and stops agent processes
     sessions.setDirs({ bots: options.bots_dir, sessions: options.sessions_dir });
     agent_control = options.agent_control ?? mindcraft;
+    usage_watch = new UsageWatch();
     autosave_ms = options.autosave_ms ?? 30000;
     // a MindServer on another port than the usual one keeps a firehose file of its own
     startFirehose(path.join(sessions.dirs.bots, port === 8080 ? 'firehose.jsonl' : `firehose_${port}.jsonl`));
@@ -661,6 +678,8 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 });
             }))));
         });
+
+        socket.on('model-request', noteModelRequest);
 
         socket.on('bot-output', (agentName, message) => {
             io.emit('bot-output', agentName, message);

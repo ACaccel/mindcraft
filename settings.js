@@ -84,6 +84,10 @@ const settings = {
     "throttle_position_packets": true, // space movement packets at least 50 ms apart, for Paper servers that kick for sending them faster. Turn off when a server kicks with "Invalid move player packet received", as seen on a vanilla 26.4 server behind ViaProxy
     "block_place_delay": 0, // delay between placing blocks (ms) if using newAction. helps avoid bot being kicked by anti-cheat mechanisms on servers.
   
+    // say in the game chat when the model requests of all bots together in the last hour reach one of these numbers.
+    // Nothing is limited. [] is off. $TOTAL is the number, $BY_BOT the count of each bot
+    "usage_notice": { "per_hour": [], "text": "$TOTAL model requests in the last hour: $BY_BOT" },
+
     "log_all_prompts": false, // log ALL prompts to file
 };
 

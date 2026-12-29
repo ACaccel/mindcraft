@@ -202,6 +202,11 @@
         "description": "Tells the model what is around the bot with every request. {\"enabled\": true or false, \"sight_only\": only what is in line of sight, \"max_chars\": length limit}.",
         "default": { "enabled": false, "sight_only": true, "max_chars": 1600 }
     },
+    "usage_notice": {
+        "type": "object",
+        "description": "Says in the game chat when the model requests of all bots together in the last hour reach a number. Nothing is limited. {\"per_hour\": the numbers, [] for off, \"text\": what is said, with $TOTAL and $BY_BOT}.",
+        "default": { "per_hour": [], "text": "$TOTAL model requests in the last hour: $BY_BOT" }
+    },
     "bot_view_distance": {
         "type": "number",
         "description": "Chunks around the bot that it asks the server for. The server's own view distance caps it. 0 for the default, 12.",
