@@ -3,6 +3,11 @@
 // the run of messages between two bots since either of them last did something in the world or was spoken to by a
 // player. A long run, or one that repeats itself, is only a suspicion: a model reads it and says whether it is
 // two bots settling how to do a job or two bots going round in circles.
+//
+// Three bots that pass a message round, each to the next, give every pair only a third of the messages. So the
+// messages a bot has had with all others since it last got something done are counted as well, with a higher
+// limit: half as many again. A run like that is read the same way, and a loop holds that bot's messages with each
+// of the bots in it, which breaks the ring.
 
 import { nearlySame } from '../utils/text.js';
 
@@ -19,6 +24,7 @@ export class ExchangeGuard {
         // "a|b" -> {run: [{from, text}], quiet_until, judging, settled, epoch, quiet_secs}. epoch grows whenever the
         // run starts anew, so that a reading asked for before then is told from one of the run as it is now
         this.pairs = new Map();
+        this.bots = new Map(); // name -> {run: [{from, to, text}], judging, epoch, quiet_secs}: its messages with all bots
         this.next_epoch = 1; // never given twice: a pair made anew after a bot left has no epoch of the old one
     }
 
@@ -26,6 +32,11 @@ export class ExchangeGuard {
         const key = pairKey(a, b);
         if (!this.pairs.has(key)) this.pairs.set(key, { run: [], quiet_until: 0, judging: false, settled: '', epoch: this.next_epoch++, quiet_secs: this.options.quiet_secs });
         return this.pairs.get(key);
+    }
+
+    _bot(name) {
+        if (!this.bots.has(name)) this.bots.set(name, { run: [], judging: false, epoch: this.next_epoch++, quiet_secs: this.options.quiet_secs });
+        return this.bots.get(name);
     }
 
     /** Whether the messages between two bots are held now, and for how many more seconds. */
@@ -37,11 +48,12 @@ export class ExchangeGuard {
     /**
      * Records a message from one bot to another.
      * @param {Object} [own] - the sender's settings, which go before the guard's: bots may be set differently.
-     * @returns {{quiet: number, judging: boolean, judge: {transcript: string, settled: string, epoch: number} | null}}
+     * @returns {{quiet: number, judging: boolean, judge: {transcript: string, settled: string, epoch: number, ring?: string[]} | null}}
      *   quiet is the seconds the pair's messages are still held for, 0 if they are not. judge is set when the run
      *   has become suspicious and nobody is reading it yet: the caller has a model read the transcript and reports
-     *   back with verdict(), giving the epoch along. judging says a reading is under way: until it is known what
-     *   the exchange is, its messages should wake nobody.
+     *   back with verdict(), giving the epoch along; with ring set it is the sender's run with those bots, and the
+     *   report goes to verdictRing(). judging says a reading is under way: until it is known what the exchange
+     *   is, its messages should wake nobody.
      */
     message(from, to, text, own = {}) {
         const options = { ...this.options, ...own };
@@ -54,7 +66,20 @@ export class ExchangeGuard {
         if (pair.run.length > MAX_RUN) pair.run.shift();
         const same = pair.run.filter(said => nearlySame(said.text, String(text))).length;
         const suspicious = pair.run.length >= options.idle_messages || same >= options.repeats;
-        if (!suspicious || pair.judging) return { quiet: 0, judging: pair.judging, judge: null };
+        // and the sender's messages with every bot, which a ring of three or more shows where no pair does
+        const sender = this._bot(from);
+        for (const bot of [sender, this._bot(to)]) {
+            bot.run.push({ from, to, text: String(text) });
+            if (bot.run.length > MAX_RUN) bot.run.shift();
+        }
+        sender.quiet_secs = options.quiet_secs;
+        if (pair.judging || sender.judging) return { quiet: 0, judging: true, judge: null };
+        if (!suspicious) {
+            const others = [...new Set(sender.run.map(said => said.from === from ? said.to : said.from))];
+            if (others.length < 2 || sender.run.length < Math.ceil(options.idle_messages * 1.5)) return { quiet: 0, judging: false, judge: null };
+            sender.judging = true;
+            return { quiet: 0, judging: true, judge: { transcript: sender.run.map(said => `${said.from} to ${said.to}: ${said.text}`).join('\n'), settled: '', epoch: sender.epoch, ring: others } };
+        }
         pair.judging = true;
         return { quiet: 0, judging: true, judge: { transcript: pair.run.map(said => `${said.from}: ${said.text}`).join('\n'), settled: pair.settled, epoch: pair.epoch } };
     }
@@ -83,12 +108,37 @@ export class ExchangeGuard {
     }
 
     /**
+     * What the model made of a bot's run with several bots.
+     * @param {string} name - the bot whose run it was.
+     * @param {number} epoch - as message() gave it.
+     * @returns {{seconds: number, others: string[]}} how long its messages with each of the others are held for:
+     *   0 seconds if they are not.
+     */
+    verdictRing(name, loop, epoch) {
+        const bot = this.bots.get(name);
+        if (!bot || epoch !== bot.epoch) return { seconds: 0, others: [] };
+        const others = [...new Set(bot.run.map(said => said.from === name ? said.to : said.from))];
+        bot.judging = false;
+        bot.run = [];
+        if (!loop) return { seconds: 0, others: [] };
+        for (const other of others) {
+            const pair = this._pair(name, other);
+            pair.run = [];
+            pair.settled = '';
+            pair.quiet_until = this.now() + bot.quiet_secs * 1000;
+        }
+        return { seconds: bot.quiet_secs, others };
+    }
+
+    /**
      * A bot did something in the world, or a player spoke to it: whatever it was saying to other bots led
      * somewhere, or has a person in it now. Its runs start anew and its held messages are let through again.
      * @returns {string[]} the bots whose messages with this one were held and no longer are.
      */
     progress(name) {
         const freed = [];
+        const bot = this.bots.get(name);
+        if (bot) Object.assign(bot, { run: [], judging: false, epoch: this.next_epoch++ });
         for (const [key, pair] of this.pairs) {
             const members = key.split('|');
             if (!members.includes(name)) continue;
@@ -106,6 +156,8 @@ export class ExchangeGuard {
     /** A bot that left the game. */
     remove(name) {
         for (const key of [...this.pairs.keys()]) if (key.split('|').includes(name)) this.pairs.delete(key);
+        this.bots.delete(name);
+        for (const bot of this.bots.values()) bot.run = bot.run.filter(said => said.from !== name && said.to !== name);
     }
 }
 

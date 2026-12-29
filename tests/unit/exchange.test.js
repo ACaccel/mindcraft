@@ -80,6 +80,46 @@ test('a reading that comes back after the bots moved on, or one of them left, ho
     assert.equal(guard.quiet('ann', 'bo'), 0);
 });
 
+test('three bots passing a message round are read after three rounds, and a loop holds one bot from the others', () => {
+    const guard = new ExchangeGuard();
+    const names = ['ann', 'bo', 'cy'];
+    const topics = ['wall', 'roof', 'door', 'floor', 'well', 'farm', 'mine', 'road', 'gate'];
+    let last;
+    for (let i = 0; i < 8; i++) {
+        last = guard.message(names[i % 3], names[(i + 1) % 3], `message number ${i} about the ${topics[i]}`);
+        assert.equal(last.judge, null, `message ${i}: no pair has six, and no bot nine`);
+    }
+    // ann's ninth-message limit is reached first by bo: messages 0, 1, 3, 4, 6, 7 are his, and ann's are 0, 2, 3, 5, 6, 8
+    for (let i = 8; i < 13 && !last.judge; i++) last = guard.message(names[i % 3], names[(i + 1) % 3], `message number ${i} about more ${topics[i % 9]}`);
+    assert.ok(last.judge, 'a run with several bots is handed to a model');
+    const reader = last.judge.transcript.split('\n').at(-1).split(' to ')[0];
+    assert.equal(last.judge.ring.length, 2);
+    assert.match(last.judge.transcript, /ann to bo: message number 0/);
+    const held = guard.verdictRing(reader, true, last.judge.epoch);
+    assert.equal(held.seconds, 300);
+    assert.deepEqual(held.others.sort(), names.filter(name => name !== reader));
+    for (const other of held.others) assert.equal(guard.quiet(reader, other), 300);
+    const [one, two] = held.others;
+    assert.equal(guard.quiet(one, two), 0, 'the two others may still talk: the ring is broken');
+    // a reading that comes back after the bot got something done holds nobody
+    const again = new ExchangeGuard();
+    let judge;
+    for (let i = 0; i < 13 && !judge; i++) judge = again.message(names[i % 3], names[(i + 1) % 3], `message number ${i} about the ${topics[i % 9]} again`).judge;
+    const who = judge.transcript.split('\n').at(-1).split(' to ')[0];
+    again.progress(who);
+    assert.deepEqual(again.verdictRing(who, true, judge.epoch), { seconds: 0, others: [] });
+});
+
+test('one bot talking to two others in turn is read as one run, and talk lets it go on', () => {
+    const guard = new ExchangeGuard();
+    let judge;
+    const parts = ['Fetch the oak from the hill.', 'Smelt what iron there is.', 'Dig the cellar two deep.', 'Glass goes in the south wall.', 'Leave the well where it stands.', 'Torches every six blocks, mind.', 'Bring wheat for the cows.', 'The roof is yours, sloped.', 'Meet me at the gate after.'];
+    for (let i = 0; i < 9; i++) judge = guard.message('ann', i % 2 ? 'bo' : 'cy', parts[i]).judge;
+    assert.deepEqual(judge.ring.sort(), ['bo', 'cy']);
+    assert.deepEqual(guard.verdictRing('ann', false, judge.epoch), { seconds: 0, others: [] });
+    assert.equal(guard.message('ann', 'bo', 'and one more thing').judge, null, 'the count starts anew');
+});
+
 test('each sender\'s own settings are used for its messages and leave the others\' alone', () => {
     const guard = new ExchangeGuard();
     assert.equal(guard.message('ann', 'bo', 'one', { idle_messages: 0 }).judge, null);

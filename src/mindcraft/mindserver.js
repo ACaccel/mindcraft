@@ -65,16 +65,21 @@ function judgeExchange(from, to, judge) {
         // the session these bots were of has ended meanwhile
         if (exchange_guard !== guard) return;
         const { loop, settled } = readVerdict(answer);
-        const seconds = exchange_guard.verdict(from, to, loop, settled, judge.epoch);
-        console.log(`Exchange between ${from} and ${to} read as ${loop ? 'a loop' : 'talk'}${settled ? `: ${settled}` : ''}`);
+        // a run with several bots holds the sender's messages with each of them
+        const ring = judge.ring ? exchange_guard.verdictRing(from, loop, judge.epoch) : null;
+        const seconds = ring ? ring.seconds : exchange_guard.verdict(from, to, loop, settled, judge.epoch);
+        const others = ring ? ring.others : [to];
+        console.log(`Exchange between ${from} and ${(judge.ring ?? [to]).join(', ')} read as ${loop ? 'a loop' : 'talk'}${settled ? `: ${settled}` : ''}`);
         if (!seconds) return;
-        for (const [name, other] of [[from, to], [to, from]]) {
-            const agent = agent_connections[name];
-            if (agent?.socket && agent.in_game) agent.socket.emit('exchange-held', { with: other, seconds });
+        for (const other of others) {
+            for (const [name, partner] of [[from, other], [other, from]]) {
+                const agent = agent_connections[name];
+                if (agent?.socket && agent.in_game) agent.socket.emit('exchange-held', { with: partner, seconds });
+            }
         }
         const notice = sender?.settings?.bot_exchange?.notice;
         if (notice && sender?.socket && sender.in_game) {
-            sender.socket.emit('say', String(notice).replaceAll('$A', () => from).replaceAll('$B', () => to).replaceAll('$MINUTES', () => String(Math.round(seconds / 60))));
+            sender.socket.emit('say', String(notice).replaceAll('$A', () => from).replaceAll('$B', () => others.join(', ')).replaceAll('$MINUTES', () => String(Math.round(seconds / 60))));
         }
     };
     // without an answer the exchange goes on: it is not stopped on a reading that did not happen
