@@ -86,6 +86,7 @@ const settings = {
     "usage_notice": { "per_hour": [150, 300, 500], "text": "過去一小時 $TOTAL 次模型請求：$BY_BOT" },
     "shared_places": true, // each bot is shown the facts about places the others wrote down
     "bot_talk": "public", // "public": what bots tell each other is also said in the game chat. "private": it is not
+    "bot_interrupt_cooldown_secs": 10, // how soon one bot may wake the same bot again with a message. A message sent sooner wakes it when this is over
     // bots that message each other without anything coming of it: see settings.js
     "bot_exchange": { "idle_messages": 6, "repeats": 3, "quiet_secs": 300, "notice": "$A 和 $B 的對話在空轉，暫停 $MINUTES 分鐘。" },
 

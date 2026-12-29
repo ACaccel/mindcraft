@@ -217,6 +217,11 @@
         "description": "With several bots, each is shown the facts about places the others wrote down.",
         "default": false
     },
+    "bot_interrupt_cooldown_secs": {
+        "type": "number",
+        "description": "How soon one bot may wake the same bot again with a message. A message sent sooner wakes it when this time is over.",
+        "default": 30
+    },
     "bot_talk": {
         "type": "string",
         "description": "\"public\": what bots tell each other with messageBot is also said in the game chat. \"private\": it is not.",
