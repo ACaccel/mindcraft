@@ -38,6 +38,8 @@ const PRESETS = {
 const HOUR_MS = 3600000;
 const STALE_MS = 120000; // an event that waited longer than this is no longer news
 const JOIN_GRACE_MS = 10000; // every player already online is reported as joining right after the spawn
+// events every bot gets at the same moment, and for how long one bot's claim on the reaction holds
+const SHARED_EVENTS = { player_joined: 30000, player_left: 30000, player_died: 30000, nightfall: 60000, idle: 5 * 60000 };
 const NIGHTFALL = 12000;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -294,6 +296,18 @@ export class Proactive {
     }
 
     _event(type, line) {
+        // what every bot sees at once, like a player joining or night falling, is reacted to by one of them: all
+        // of them saying hello costs a request each
+        const shared = SHARED_EVENTS[type];
+        if (shared && serverProxy.getNumOtherAgents() > 0) {
+            const key = type === 'idle' || type === 'nightfall' ? type : `${type}|${line}`;
+            serverProxy.claimEvent(key, shared).then(won => { if (won) this._offer(type, line); });
+            return;
+        }
+        this._offer(type, line);
+    }
+
+    _offer(type, line) {
         const decision = this.gate.offer(type, this._state());
         if (decision === 'drop') return;
         this.queue.delete(type);

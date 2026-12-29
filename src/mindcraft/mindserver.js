@@ -80,6 +80,8 @@ function exchangeProgress(name) {
     }
 }
 
+const event_claims = new Map(); // what every bot saw at once -> when one of them claimed the reaction to it
+
 // who answers a line of open chat that several bots heard
 const inGame = () => Object.keys(agent_connections).filter(name => agent_connections[name].in_game && agent_connections[name].socket);
 const chat_router = new ChatRouter({
@@ -690,6 +692,16 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         // message each other without result goes by
         socket.on('progress', () => {
             if (curAgentName) exchangeProgress(curAgentName);
+        });
+
+        // something every bot saw at once, which one of them reacts to: the first to ask within the window
+        socket.on('claim-event', (key, window_ms, callback) => {
+            const now = Date.now();
+            for (const [known, at] of event_claims) if (now - at > 10 * 60 * 1000) event_claims.delete(known);
+            const window = Math.min(Math.max(Number(window_ms) || 0, 1000), 10 * 60 * 1000);
+            const won = !(now - (event_claims.get(String(key)) ?? -Infinity) < window);
+            if (won) event_claims.set(String(key), now);
+            callback?.(won);
         });
 
         // what an agent is doing, for the board: {goal, step, action, position, claims}

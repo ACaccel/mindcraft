@@ -215,6 +215,17 @@ class MindServerProxy {
         this.socket.emit('progress');
     }
 
+    /**
+     * Asks to be the one bot that reacts to something every bot saw. The first to ask within the window gets it.
+     * @returns {Promise<boolean>} true also when the MindServer does not answer: better two reactions than none.
+     */
+    claimEvent(key, window_ms) {
+        return new Promise(resolve => {
+            if (!this.socket) return resolve(true);
+            this.socket.timeout(3000).emit('claim-event', key, window_ms, (err, won) => resolve(err ? true : !!won));
+        });
+    }
+
     /** Tells the MindServer what this agent is doing, for the board the other bots see. */
     reportBoard(state) {
         this.socket?.emit('board-update', state);

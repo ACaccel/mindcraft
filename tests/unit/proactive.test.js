@@ -138,6 +138,32 @@ function world(overrides = {}) {
     return { agent, bot, proactive, clock, sent, at };
 }
 
+test('with other bots in the game, what all of them see is reacted to by the one that claims it', async () => {
+    const { serverProxy } = await import('../../src/agent/mindserver_proxy.js');
+    const real = { others: serverProxy.getNumOtherAgents, claim: serverProxy.claimEvent };
+    const claimed = [];
+    try {
+        serverProxy.getNumOtherAgents = () => 2;
+        let won = false;
+        serverProxy.claimEvent = (key, window_ms) => { claimed.push([key, window_ms]); return Promise.resolve(won); };
+        const { bot, sent } = world();
+        bot.emit('playerJoined', { username: 'Steve' });
+        await new Promise(resolve => setTimeout(resolve, 5));
+        assert.equal(sent.length, 0, 'another bot has it');
+        assert.deepEqual(claimed, [['player_joined|Steve joined the game.', 30000]]);
+        won = true;
+        bot.emit('playerJoined', { username: 'Steve' });
+        await new Promise(resolve => setTimeout(resolve, 5));
+        assert.equal(sent.length, 1);
+        // what happens to this bot alone is its own
+        bot.emit('entityHurt', bot.entity, { type: 'player', username: 'Steve' });
+        assert.equal(claimed.length, 2);
+    } finally {
+        serverProxy.getNumOtherAgents = real.others;
+        serverProxy.claimEvent = real.claim;
+    }
+});
+
 test('nothing is made of another agent, or of players reported right after the spawn', () => {
     const { bot, proactive, clock, sent } = world();
     bot.emit('playerJoined', { username: 'OtherBot' });
