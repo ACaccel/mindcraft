@@ -15,6 +15,7 @@ class MindServerProxy {
         this.socket = null;
         this.connected = false;
         this.agents = [];
+        this.board = null; // what the other bots are doing and the jobs on the board, as the MindServer last sent it
         MindServerProxy.instance = this;
     }
 
@@ -45,6 +46,10 @@ class MindServerProxy {
 
         this.socket.on('agents-status', (agents) => {
             this.agents = agents;
+        });
+
+        this.socket.on('board', (board) => {
+            this.board = board;
         });
 
         this.socket.on('restart-agent', (agentName) => {
@@ -177,6 +182,22 @@ class MindServerProxy {
             this.socket.timeout(8000).emit('bot-message', target, message, !!interrupt, (err, res) => {
                 resolve(err ? { error: 'The MindServer did not answer.' } : res);
             });
+        });
+    }
+
+    /** Tells the MindServer what this agent is doing, for the board the other bots see. */
+    reportBoard(state) {
+        this.socket?.emit('board-update', state);
+    }
+
+    /**
+     * Posts, takes, finishes or gives back a job on the board: see 'board-job' in the MindServer.
+     * @returns {Promise<{ids?: number[], task?: Object, error?: string}>}
+     */
+    boardJob(request) {
+        return new Promise(resolve => {
+            if (!this.socket) return resolve({ error: 'There is no MindServer.' });
+            this.socket.timeout(5000).emit('board-job', request, (err, res) => resolve(err ? { error: 'The MindServer did not answer.' } : res));
         });
     }
 

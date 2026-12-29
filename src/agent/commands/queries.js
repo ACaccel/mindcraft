@@ -412,4 +412,53 @@ export const queryList = [
             
         },
     },
+    {
+        name: '!postJobs',
+        description: 'Put jobs on the job board for the other bots to take, when a piece of work is better split between several of you. Each job is one line that stands on its own: what to do, where (coordinates), and what done looks like. You are told when a job is taken and when it is done. Keep a part for yourself instead of only handing out work.',
+        params: {
+            'jobs': { type: 'string', description: 'The jobs, separated by semicolons.' },
+        },
+        perform: async function (agent, jobs) {
+            const res = await serverProxy.boardJob({ op: 'post', texts: String(jobs).split(/[;；\n]/).map(job => job.trim()).filter(Boolean) });
+            if (res.error) return `\nNot posted. ${res.error}\n`;
+            const others = serverProxy.getInGameAgents().filter(name => name !== agent.name);
+            return `\nPosted as job ${res.ids.join(', ')}. ` + (others.length > 0
+                ? `The other bots see the board with their next prompt, which may be a while for one that is idle: tell them with messageBot if it should start now.\n`
+                : `There is no other bot in the game to take them.\n`);
+        }
+    },
+    {
+        name: '!takeJob',
+        description: 'Take a free job from the job board. Only one bot gets a job, so take it before starting on it.',
+        params: {
+            'id': { type: 'int', description: 'The number of the job.', domain: [1, Number.MAX_SAFE_INTEGER] },
+        },
+        perform: async function (agent, id) {
+            const res = await serverProxy.boardJob({ op: 'take', id });
+            return res.error ? `\nNot taken. ${res.error}\n` : `\nJob ${id} is yours: "${res.task.text}". Use finishJob when it is done, or dropJob if you can not do it.\n`;
+        }
+    },
+    {
+        name: '!finishJob',
+        description: 'Mark a job you took from the job board as done. The bot that posted it is told.',
+        params: {
+            'id': { type: 'int', description: 'The number of the job.', domain: [1, Number.MAX_SAFE_INTEGER] },
+            'result': { type: 'string', description: 'In one short sentence, what was done, or what is left.' },
+        },
+        perform: async function (agent, id, result) {
+            const res = await serverProxy.boardJob({ op: 'finish', id, result });
+            return res.error ? `\nNot marked. ${res.error}\n` : `\nJob ${id} is marked done.\n`;
+        }
+    },
+    {
+        name: '!dropJob',
+        description: 'Give a job you took from the job board back, so that another bot can take it.',
+        params: {
+            'id': { type: 'int', description: 'The number of the job.', domain: [1, Number.MAX_SAFE_INTEGER] },
+        },
+        perform: async function (agent, id) {
+            const res = await serverProxy.boardJob({ op: 'drop', id });
+            return res.error ? `\nNot given back. ${res.error}\n` : `\nJob ${id} is free again.\n`;
+        }
+    },
 ];

@@ -2,6 +2,7 @@ import * as skills from '../library/skills.js';
 import settings from '../settings.js';
 import { serverProxy } from '../mindserver_proxy.js';
 import { builtAreas } from '../library/built.js';
+import { claimsOf, overlaps, boxText } from '../../mindcraft/board.js';
 import { resolveTarget, findTarget, CHEST, FURNACE, BED, ATTACKED, VILLAGER, USED_ON, DESTINATION, LOOKED_AT, FOLLOWED } from './target.js';
 
 function runAsAction (actionFn, resume = false, timeout = -1) {
@@ -18,7 +19,15 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
             return await actionFn(agent, ...args);
         };
         const broke_before = agent.ledger?.mark();
+        // what the other bots are shown of this action, and whether it works where one of them does
+        const names = Object.keys(actionsList.find(action => action.perform === wrappedAction).params ?? {});
+        agent.current_command = { name: actionLabel, params: Object.fromEntries(names.map((name, i) => [name, args[i]])) };
+        const shared = sharedPlaces(agent);
+        agent.reportBoard?.();
         const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
+        if (agent.current_command?.name === actionLabel) agent.current_command = null;
+        agent.reportBoard?.();
+        if (shared && typeof code_return.message === 'string') code_return.message += `\n${shared}`;
         noteAttempt(agent, actionLabel, args, code_return);
         // for a response with several commands, which goes on to the next only after one that worked. A skill
         // says it could not do its work by returning false, without throwing
@@ -40,6 +49,23 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
 function endLeaveIfUsed(agent, broke_before) {
     if (broke_before === undefined || /\bbroke\b/.test(agent.ledger.since(broke_before)))
         builtAreas(agent.bot).endPermit();
+}
+
+/**
+ * Says so when the action that is about to run names a place another bot is working at. Whether that matters is
+ * for the model to tell: two bots filling the same hole collide, two taking from one chest do not.
+ * @returns {string} one line for the action's result, empty when no place is shared.
+ */
+function sharedPlaces(agent) {
+    const mine = claimsOf(agent.current_command?.params);
+    if (mine.length === 0) return '';
+    const lines = [];
+    for (const [name, bot] of Object.entries(serverProxy.board?.bots ?? {})) {
+        if (name === agent.name) continue;
+        const theirs = (bot.claims ?? []).filter(claim => mine.some(own => overlaps(own, claim)));
+        if (theirs.length > 0) lines.push(`${name} is working at ${theirs.map(claim => boxText(claim.box)).join(', ')}${bot.action ? ` (${bot.action})` : ''}`);
+    }
+    return lines.length > 0 ? `Note: ${lines.join('; ')}, which is where this action worked too. Do not undo or repeat each other's work.` : '';
 }
 
 /** Tells a goal that is being worked on how one of its actions went. args are in the order of the command's params. */

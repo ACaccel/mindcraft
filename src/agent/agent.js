@@ -20,6 +20,7 @@ import { Proactive, resolveProactiveSettings } from './proactive.js';
 import { handleTranslation, handleEnglishTranslation } from '../utils/translator.js';
 import { nearlySame } from '../utils/text.js';
 import { mentions } from '../mindcraft/router.js';
+import { claimsOf } from '../mindcraft/board.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { speak } from './speak.js';
@@ -567,7 +568,7 @@ export class Agent {
             if (i > 0) await new Promise(resolve => setTimeout(resolve, 50));
 
             // a look at the world, which the end of a goal with a condition wants to have had
-            if (!isAction(command.commandName) && !['!goal', '!endGoal', '!nextStep', '!replan', '!stop', '!saveSkill', '!forgetSkill'].includes(command.commandName))
+            if (!isAction(command.commandName) && !['!goal', '!endGoal', '!nextStep', '!replan', '!stop', '!saveSkill', '!forgetSkill', '!postJobs', '!takeJob', '!finishJob', '!dropJob', '!messageBot'].includes(command.commandName))
                 this.intent?.noteLook();
             if (from_player && (isAction(command.commandName) || ['!goal', '!endGoal', '!stop'].includes(command.commandName))) {
                 this.work_changes++;
@@ -800,6 +801,7 @@ export class Agent {
         this.self_prompter.update(delta);
         this.proactive?.update(delta);
         await this.alone?.update();
+        this.reportBoard();
     }
 
     /**
@@ -933,6 +935,37 @@ export class Agent {
                 this.startTimer({ seconds, message, at });
         }
         console.log(`Restored ${this.timers.length} timer(s) from memory.`);
+    }
+
+    /**
+     * What this agent is doing, for the board the other bots are shown: its goal and step, the action that runs
+     * with the places its params name, and where it stands.
+     */
+    boardState() {
+        const intent = this.intent?.current;
+        const hand = this.intent?.stepInHand?.();
+        const active = this.self_prompter?.isActive();
+        const command = this.isIdle() ? null : this.current_command;
+        const position = this.bot?.entity?.position;
+        return {
+            goal: active ? (intent?.goal ?? this.self_prompter.prompt ?? '') : '',
+            step: active && hand ? hand.step.text ?? '' : '',
+            action: command ? command.name : '',
+            position: position ? [Math.floor(position.x), Math.floor(position.y), Math.floor(position.z)] : null,
+            claims: command ? claimsOf(command.params) : [],
+        };
+    }
+
+    /** Sends the board state to the MindServer when it is not what was sent last. Walking a few blocks is no change. */
+    reportBoard() {
+        if (!this.bot?.entity) return;
+        const state = this.boardState();
+        const last = this.board_sent;
+        const moved = !last?.position || !state.position || state.position.some((value, i) => Math.abs(value - last.position[i]) >= 8);
+        const same = last && !moved && JSON.stringify({ ...state, position: null }) === JSON.stringify({ ...last, position: null });
+        if (same) return;
+        this.board_sent = state;
+        serverProxy.reportBoard(state);
     }
 
     /**

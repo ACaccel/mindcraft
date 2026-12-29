@@ -373,6 +373,35 @@ agentTest('open chat with other bots about is answered only when the MindServer 
     }
 });
 
+agentTest('the board is told the goal, the action and its places, and an action at another bot\'s place says so', async () => {
+    const { serverProxy } = await import('../../src/agent/mindserver_proxy.js');
+    const { getCommand } = await import('../../src/agent/commands/index.js');
+    const real = { report: serverProxy.reportBoard, board: serverProxy.board };
+    const sent = [];
+    serverProxy.reportBoard = (state) => sent.push(state);
+    try {
+        agent.board_sent = null;
+        agent.reportBoard();
+        assert.deepEqual(sent.at(-1), { goal: '', step: '', action: '', position: [0, 64, 0], claims: [] });
+        agent.reportBoard();
+        assert.equal(sent.length, 1, 'the same state is not sent again');
+
+        serverProxy.board = { bots: { other_bot: { action: 'fillBlocks', claims: [{ box: [0, 60, 0, 4, 60, 4] }] } }, tasks: [] };
+        let during;
+        const run = agent.actions.runAction;
+        agent.actions.runAction = async () => { during = agent.boardState(); return { success: true, message: 'Dug.' }; };
+        agent.isIdle = () => false;
+        const message = await getCommand('!fillBlocks').perform(agent, 'air', 2, 60, 2, 6, 60, 6).finally(() => { agent.actions.runAction = run; delete agent.isIdle; });
+        assert.equal(during.action, 'fillBlocks');
+        assert.deepEqual(during.claims, [{ box: [2, 60, 2, 6, 60, 6] }]);
+        assert.match(message, /Dug\.\nNote: other_bot is working at \(0, 60, 0\) to \(4, 60, 4\) \(fillBlocks\)/);
+        assert.equal(agent.current_command, null);
+    } finally {
+        serverProxy.reportBoard = real.report;
+        serverProxy.board = real.board;
+    }
+});
+
 agentTest('the same thing is not said twice in a row', async () => {
     setSettings({ ...base_settings, talk_while_working: true });
     agent.script.push('Sorry, I will stop now and wait for you.', 'Sorry, I will stop now, and wait for you!', 'Something else entirely.');

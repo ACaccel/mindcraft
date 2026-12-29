@@ -10,6 +10,7 @@ import { startFirehose, resumeFirehose, firehoseInfo, logEvent, firehosePage, sa
 import * as sessions from './sessions.js';
 import { historyPage, historyLength } from './bot_history.js';
 import { ChatRouter } from './router.js';
+import { Board } from './board.js';
 import { UsageWatch, fillUsageNotice } from './usage_watch.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -28,6 +29,23 @@ const settings_spec = JSON.parse(readFileSync(path.join(__dirname, 'public/setti
 // What bots have sent each other with !messageBot, by group: '*' is the group of all bots, and two names joined
 // with '|' in alphabetical order is what those two sent each other alone. In memory only.
 const bot_messages = {};
+// what each bot is doing and the jobs bots post for each other, sent to every agent when it changes
+let board = new Board();
+let board_timer = null;
+function boardChanged() {
+    // several changes in one moment, as when every bot reports at once, go out as one
+    board_timer ??= setTimeout(() => {
+        board_timer = null;
+        const snapshot = board.snapshot();
+        for (const agent of Object.values(agent_connections)) if (agent.socket && agent.in_game) agent.socket.emit('board', snapshot);
+    }, 200);
+}
+/** Tells a bot something as a bot message that waits for its next prompt. */
+function tellBot(to, from, message) {
+    const agent = agent_connections[to];
+    if (agent?.socket && agent.in_game) agent.socket.emit('bot-message', from, message, false, () => {});
+}
+
 // who answers a line of open chat that several bots heard
 const inGame = () => Object.keys(agent_connections).filter(name => agent_connections[name].in_game && agent_connections[name].socket);
 const chat_router = new ChatRouter({
@@ -431,6 +449,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 agent_connections[agentName].in_game = true;
                 agent_connections[agentName].stopped = false;
                 curAgentName = agentName;
+                socket.emit('board', board.snapshot());
                 agentsStatusUpdate();
             }
             else {
@@ -441,6 +460,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('disconnect', () => {
             if (agent_connections[curAgentName]) {
                 console.log(`Agent ${curAgentName} disconnected`);
+                if (board.remove(curAgentName)) boardChanged();
                 agent_connections[curAgentName].in_game = false;
                 agent_connections[curAgentName].socket = null;
                 agentsStatusUpdate();
@@ -625,6 +645,37 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             });
             console.log(`${from} to ${target}${interrupt ? ' (interrupt)' : ''}: ${message}`);
             callback?.({ recipients });
+        });
+
+        // what an agent is doing, for the board: {goal, step, action, position, claims}
+        socket.on('board-update', (state) => {
+            if (!curAgentName) return;
+            if (board.update(curAgentName, state)) boardChanged();
+        });
+
+        // a bot asks for the board, as when it has just joined
+        socket.on('get-board', (callback) => callback?.(board.snapshot()));
+
+        // jobs bots post for each other: {op: 'post'|'take'|'finish'|'drop', texts?, id?, result?}. The bot that
+        // posted a job is told when it is taken, given back or done
+        socket.on('board-job', (request, callback) => {
+            if (!curAgentName) return callback?.({ error: 'Only an agent can use the board.' });
+            const name = curAgentName;
+            let res;
+            if (request?.op === 'post') res = board.post(name, Array.isArray(request.texts) ? request.texts : []);
+            else if (request?.op === 'take') res = board.take(name, request.id);
+            else if (request?.op === 'finish') res = board.finish(name, request.id, request.result);
+            else if (request?.op === 'drop') res = board.drop(name, request.id);
+            else res = { error: 'Unknown board request.' };
+            if (!res.error) {
+                boardChanged();
+                const task = res.task;
+                if (task && task.by !== name) {
+                    const what = request.op === 'take' ? 'has taken' : request.op === 'drop' ? 'has given back' : 'has finished';
+                    tellBot(task.by, name, `(from the job board) ${name} ${what} your job ${task.id} "${task.text}"${request.op === 'finish' && task.result ? `: ${task.result}` : ''}.`);
+                }
+            }
+            callback?.(res);
         });
 
         // a bot heard a line of open chat while other bots are in the game, and asks whether it is the one to answer.

@@ -6,6 +6,7 @@ import { stringifyTurns, CACHE_BREAK } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
 import settings from '../agent/settings.js';
 import { serverProxy } from '../agent/mindserver_proxy.js';
+import { renderBoard } from '../mindcraft/board.js';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -209,6 +210,11 @@ export class Prompter {
                 ? this.agent.intent.render(!this.agent.self_prompter.isStopped())
                 : !this.agent.self_prompter.isStopped() ? `YOUR CURRENT ASSIGNED GOAL: "${this.agent.self_prompter.prompt}"\n` : '';
             prompt = prompt.replaceAll('$SELF_PROMPT', self_prompt);
+        }
+
+        if (prompt.includes('$BOARD')) {
+            const text = renderBoard(serverProxy.board, this.agent.name);
+            prompt = prompt.replaceAll('$BOARD', () => text);
         }
 
         // after the others, so that a "$" word in a description is not filled in
