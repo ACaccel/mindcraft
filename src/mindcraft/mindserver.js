@@ -741,7 +741,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
         socket.on('chat-heard', async (speaker, text, report, callback) => {
             if (!curAgentName) return callback?.({ error: 'Only an agent can report chat.' });
             const answer = await chat_router.heard(String(speaker), String(text), { ...report, name: curAgentName });
-            callback?.({ answer });
+            callback?.({ answer, turn: answer ? chat_router.turnOf(String(speaker), String(text), curAgentName) : 0 });
         });
 
         // the records of bot messages: {group: [{time, from, to, message, interrupt, delivered, refused}]}

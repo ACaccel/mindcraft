@@ -107,6 +107,18 @@ export class ChatRouter {
         return answer;
     }
 
+    /**
+     * With several bots answering one line, they take turns, so that each knows what the ones before it said.
+     * @returns {number} how many bots answer before this one. 0 for the first, and for a line that is not known.
+     *   A bot that reported late comes after all that were chosen.
+     */
+    turnOf(speaker, text, name) {
+        const names = this.lines.get(`${speaker}\n${text}`)?.decided?.names;
+        if (!names) return 0;
+        const turn = names.indexOf(name);
+        return turn < 0 ? names.length : turn;
+    }
+
     _decide(key, speaker, text) {
         const line = this.lines.get(key);
         if (!line || line.decided) return;

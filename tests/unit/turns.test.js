@@ -337,10 +337,11 @@ agentTest('open chat with other bots about is answered only when the MindServer 
     agent.respondFunc = (username, message) => answered.push(`${username}: ${message}`);
     agent.prompter.profile = { nicknames: ['Testy'] };
     agent.heard = [];
+    agent.turn_waits = new Set();
     agent.spoken_to_at = {};
     try {
         let reported;
-        serverProxy.routeChat = (speaker, text, report) => { reported = report; return Promise.resolve(false); };
+        serverProxy.routeChat = (speaker, text, report) => { reported = report; return Promise.resolve({ answer: false, turn: 0 }); };
         agent.bot.players.steve = { entity: { position: new Vec3(0, 64, 5), yaw: 0, pitch: 0 } }; // five blocks south, looking north at the agent
         await agent.routeOpenChat('steve', 'dig here');
         assert.deepEqual(answered, []);
@@ -357,9 +358,28 @@ agentTest('open chat with other bots about is answered only when the MindServer 
         agent.flushBotMessages();
         assert.equal(agent.history.turns.length, turns);
 
-        serverProxy.routeChat = () => Promise.resolve(true);
+        serverProxy.routeChat = () => Promise.resolve({ answer: true, turn: 0 });
         await agent.routeOpenChat('steve', 'come');
         assert.deepEqual(answered, ['steve: come']);
+
+        // answering after another bot: it waits for that bot to speak, and has what it said in front of its turn
+        const is_other = serverProxy.isOtherAgent;
+        serverProxy.isOtherAgent = (name) => name === 'Other_ac';
+        serverProxy.routeChat = () => Promise.resolve({ answer: true, turn: 1 });
+        try {
+            const waiting = agent.routeOpenChat('steve', 'you two, split it');
+            await new Promise(resolve => setTimeout(resolve, 300));
+            assert.equal(answered.length, 1);
+            await agent.routeOpenChat('Other_ac', 'I take the west half');
+            await waiting;
+            assert.equal(answered.at(-1), 'steve: you two, split it');
+            assert.deepEqual(agent.heard, [{ from: 'Other_ac', message: 'I take the west half' }]);
+            assert.equal(agent.turn_waits.size, 0);
+            answered.pop();
+            agent.heard = [];
+        } finally {
+            serverProxy.isOtherAgent = is_other;
+        }
         // the MindServer does not answer: only a line that names the agent is taken
         serverProxy.routeChat = () => Promise.resolve(null);
         await agent.routeOpenChat('steve', 'anyone?');

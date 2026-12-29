@@ -27,6 +27,9 @@ import { speak } from './speak.js';
 import { joinCommand } from './join_command.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 
+// how long a bot waits for each bot that answers a line before it does
+const TURN_WAIT_MS = 10000;
+
 export class Agent {
     /**
      * @param {boolean} load_mem - take up the memory and history saved on disk.
@@ -39,6 +42,7 @@ export class Agent {
         this.bot_messages = [];
         // what players said in open chat that another bot was chosen to answer, for this agent's next prompt
         this.heard = [];
+        this.turn_waits = new Set(); // listeners of waitTurn(), told what other bots say
         // when each player last spoke to this agent, which the choice of who answers open chat goes by
         this.spoken_to_at = {};
         this.bot_interrupts = [];
@@ -987,16 +991,44 @@ export class Agent {
      * something overheard, which costs no request.
      */
     async routeOpenChat(username, message) {
-        if (!message || username === this.name || serverProxy.isOtherAgent(username)) return;
+        if (!message || username === this.name) return;
+        if (serverProxy.isOtherAgent(username)) {
+            // what another bot says is not for this one, unless this one waits its turn behind it
+            for (const said of this.turn_waits) said(username, message);
+            return;
+        }
         if (settings.only_chat_with.length > 0 && !settings.only_chat_with.includes(username)) return;
         if (this.ignore_messages?.some(m => message.startsWith(m))) return;
         const nicknames = this.prompter?.profile?.nicknames ?? [];
-        let answer = await serverProxy.routeChat(username, message, { nicknames, ...this.chatReport(username) });
+        const routed = await serverProxy.routeChat(username, message, { nicknames, ...this.chatReport(username) });
         // without the MindServer's word only a line that names this agent is surely for it
-        if (answer === null) answer = mentions(message, [this.name, ...nicknames]);
-        if (answer) return this.respondFunc(username, message);
+        const answer = routed ? routed.answer : mentions(message, [this.name, ...nicknames]);
+        if (answer) {
+            if (routed?.turn > 0) await this.waitTurn(routed.turn);
+            return this.respondFunc(username, message);
+        }
         this.heard.push({ from: username, message });
         if (this.heard.length > 20) this.heard.splice(0, this.heard.length - 20);
+    }
+
+    /**
+     * A line meant for several bots is answered by one after the other, as people asked together do: answering at
+     * the same moment, two bots took the same half of a job. Waits until the bots before this one have spoken, and
+     * keeps what they said for the prompt. A bot that says nothing is not waited for longer than ten seconds.
+     * @param {number} turn - how many bots answer before this one.
+     */
+    async waitTurn(turn) {
+        const spoken = new Set();
+        const said = (name, message) => {
+            spoken.add(name);
+            this.heard.push({ from: name, message });
+        };
+        this.turn_waits.add(said);
+        const until = Date.now() + Math.min(turn * TURN_WAIT_MS, 3 * TURN_WAIT_MS);
+        while (spoken.size < turn && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 200));
+        // what it sent with its answer, a message to this bot among it, is given a moment to arrive
+        if (spoken.size) await new Promise(resolve => setTimeout(resolve, 1000));
+        this.turn_waits.delete(said);
     }
 
     /** What this agent knows about a speaker that the choice of who answers goes by: see route() in mindcraft/router.js. */

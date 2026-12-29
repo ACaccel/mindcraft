@@ -73,6 +73,16 @@ test('the reports of one line are gathered, and one bot is told to answer', asyn
     assert.equal(await router.heard('steve', '司 come', tsukasa()), true);
 });
 
+test('bots that answer one line are given turns', async () => {
+    const router = new ChatRouter({ wait_ms: 5000, expected: () => 2 });
+    const answers = await Promise.all([router.heard('steve', '大家過來', konata()), router.heard('steve', '大家過來', kagami())]);
+    assert.deepEqual(answers, [true, true]);
+    assert.deepEqual([router.turnOf('steve', '大家過來', 'Konata_ac'), router.turnOf('steve', '大家過來', 'Kagami_ac')].sort(), [0, 1]);
+    // one that heard the line late answers after both; a line nobody reported has no turns
+    assert.equal(router.turnOf('steve', '大家過來', 'Tsukasa_ac'), 2);
+    assert.equal(router.turnOf('steve', 'something else', 'Konata_ac'), 0);
+});
+
 test('with every bot heard from the choice does not wait', async () => {
     const router = new ChatRouter({ wait_ms: 5000, expected: () => 2 });
     const began = Date.now();
@@ -107,9 +117,13 @@ test('the MindServer answers each agent that heard a line, and takes its name fr
         ask(ann, 'dig here', { name: 'Bo_ac', nicknames: [], distance: 3 }),
         ask(bo, 'dig here', { nicknames: [], distance: 8 }),
     ]);
-    assert.deepEqual([a, b], [{ answer: true }, { answer: false }]);
+    assert.deepEqual([a, b], [{ answer: true, turn: 0 }, { answer: false, turn: 0 }]);
     const [c, d] = await Promise.all([ask(ann, 'bo_ac dig here', { distance: 3 }), ask(bo, 'bo_ac dig here', { distance: 8 })]);
-    assert.deepEqual([c, d], [{ answer: false }, { answer: true }]);
+    assert.deepEqual([c, d], [{ answer: false, turn: 0 }, { answer: true, turn: 0 }]);
+    // both are spoken to: one answers after the other
+    const [e, f] = await Promise.all([ask(ann, 'everyone dig here', { distance: 3 }), ask(bo, 'everyone dig here', { distance: 8 })]);
+    assert.deepEqual([e.answer, f.answer], [true, true]);
+    assert.deepEqual([e.turn, f.turn].sort(), [0, 1]);
     // a page, which is no agent, is refused
     const page = connect(`http://localhost:${PORT}`);
     sockets.push(page);
