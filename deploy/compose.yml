@@ -11,16 +11,15 @@ services:
     init: true
     depends_on:
       - viaproxy
-    # The bot gives up when its first connection is refused, so wait until
-    # the proxy accepts connections before starting it. The camera behind
-    # `allow_vision` draws with OpenGL, which needs a display: xvfb is one.
+    # A bot gives up for good when it finds no server, so supervise.mjs starts them only once the server
+    # answers through the proxy and ends the container, to be started again, when the server has gone. The
+    # camera behind `allow_vision` draws with OpenGL, which needs a display: xvfb is one.
     command:
       - sh
       - -c
       - |
-        until node -e "require('net').connect(25568,'viaproxy').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"; do sleep 2; done
         node deploy/make_profiles.mjs deploy/bots deploy/bots.txt deploy/profile.json /tmp/profiles || exit 1
-        exec xvfb-run -a npm start
+        exec node deploy/supervise.mjs viaproxy 25568 -- xvfb-run -a npm start
     # for the MC_PASSWORD_<Name> of every bot. What "environment" sets wins.
     env_file:
       - path: .env
@@ -42,6 +41,7 @@ services:
       - ./bots:/app/deploy/bots:ro
       - ./bots.txt:/app/deploy/bots.txt:ro
       - ./make_profiles.mjs:/app/deploy/make_profiles.mjs:ro
+      - ./supervise.mjs:/app/deploy/supervise.mjs:ro
       - ./settings.js:/app/settings.js:ro
       # Bot memory and history; the folder also holds upstream templates.
       - ../bots:/app/bots

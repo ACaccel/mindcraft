@@ -7,10 +7,11 @@ Claude through the Claude Code CLI, billed to a Claude plan instead of an API ke
 
 You need:
 
-- Linux with Docker and its Compose plugin, as the user with UID 1000 (the containers write files as that user).
+- Docker with its Compose plugin and a bash shell: Linux (as the user with UID 1000, as whom the containers
+  write files), macOS with Docker Desktop, or Windows with Docker Desktop inside WSL 2.
 - A Claude plan, and the Claude Code CLI on any machine to make a token with `claude setup-token`.
-- A Minecraft Java server the host can reach. The bots join without a Minecraft account, so the server must
-  admit such names: `online-mode=false`, or a login mod such as EasyAuth (see [How the bots get in](#how-the-bots-get-in)).
+- A Minecraft Java world to join: a server on this computer, a server at a public address, or a singleplayer
+  world opened to LAN. See [Which server](#which-server) for what each needs.
 
 ```sh
 git clone -b chore/acserver-deploy https://github.com/ACaccel/mindcraft.git && cd mindcraft/deploy
@@ -18,14 +19,15 @@ $EDITOR bots.txt bots/         # which bots, and who they are; or keep the three
 ./bot setup
 ```
 
-`./bot setup` makes `.env`, builds the images, asks for the Claude token, points the proxy at the server,
-registers the bots on a server that needs it, and starts them. It can be run again at any time and only does
-what is still missing. It reads these from `.env`; when a default does not fit, edit `.env` (before the first
-run: `cp .env.example .env`) and run it again:
+`./bot setup` makes `.env`, asks where the server is and for the Claude token, builds the images, points the
+proxy at the server, registers the bots on a server that needs it, and starts them. It can be run again at any
+time and only does what is still missing. Its settings are in `.env`; change one there and run it again:
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `MC_SERVER_ADDRESS` | `host.docker.internal:25565` (a server on this host) | The server the bots join |
+| `MC_SERVER_ADDRESS` | `host.docker.internal:25565` | The server the bots join, `host` or `host:port`. `host.docker.internal` is this computer |
+| `ALLOW_INSECURE_CODING` | `false` | `true` lets a chat message make a bot write and run code (`!newAction`); see [Safety](#safety) |
+| `ONLY_CHAT_WITH` | everyone | Player names, separated by commas, the bots listen to; they then whisper instead of using public chat |
 | `MC_WHITELIST_FILE` | none | Set it for a server with EasyAuth and a whitelist: the server's `whitelist.json`. The bots are then registered with a password each |
 | `MC_SERVER_CONTAINER` | `minecraft` | With `MC_WHITELIST_FILE`: server commands go through `docker exec <container> rcon-cli` |
 | `MC_JOIN_COMMAND` | none | A chat command sent after joining by a bot that has no password of its own |
@@ -47,19 +49,32 @@ command, and [REFERENCE.md](REFERENCE.md) says what the bots can do and which se
 | `.env.example` | What `.env` starts as |
 | `compose.yml`, `Dockerfile` | The bot container and the ViaProxy container |
 | `viaproxy/` | ViaProxy config, written at the first start; not in git |
-| `make_profiles.mjs`, `add_bot.mjs`, `usage.mjs` | Helpers of the container start, `bot add` and `bot usage` |
+| `make_profiles.mjs`, `supervise.mjs` | Run at the container's start: each bot's profile, and the wait for the server |
+| `add_bot.mjs`, `usage.mjs` | Helpers of `bot add` and `bot usage` |
 | `../bots/<name>/` | A bot's memory: `memory.json` (conversation and recent summary), `facts.json` (lasting facts), `histories/` (every past conversation, searched when something comes up again) |
 
-## How the bots get in
+## Which server
 
-A bot's name must not belong to a real Minecraft account. What the server needs:
+| World | `MC_SERVER_ADDRESS` | Also |
+| --- | --- | --- |
+| A server on this computer | `host.docker.internal:<port>` | |
+| A server at a public address | its address, like `play.example.com` or `203.0.113.7:25565` | Anyone who can join can talk to the bots and so spend the Claude plan: set `ONLY_CHAT_WITH` and leave `ALLOW_INSECURE_CODING` off unless every player is trusted |
+| A singleplayer world | `host.docker.internal:<port>` | In the game: Esc, Open to LAN, give a port number (for example 55916; without one the game picks another each time), Start LAN World. Do this each time the world is loaded; the bots join by themselves once it is open. `./bot down` when you are done |
+
+The bots can join a world of any game version the proxy knows, older or newer than their own. They start once
+the server answers and stop when it has gone for about 90 seconds, then wait for it again: a server that
+restarts or a world that is closed and opened needs no `./bot restart`.
+
+### How the bots get in
+
+A bot joins without a Minecraft account, under a name that must not belong to a real one. What the server needs:
 
 | Server | What to do |
 | --- | --- |
-| `online-mode=false`, no login mod | Nothing. Leave `MC_WHITELIST_FILE` unset |
-| `online-mode=true` with the EasyAuth mod and a whitelist | Set `MC_WHITELIST_FILE`. EasyAuth lets real accounts in as before and makes any other name log in with a password; `./bot setup` and `./bot add` register each bot, whitelist it and keep its password in `.env`, and the bot sends `/login <password>` when it joins |
-| Another login mod | Register the bots on the server yourself and set `MC_JOIN_COMMAND`, or a `MC_PASSWORD_<Name>` per bot when the command is `/login <password>` |
-| Real Minecraft accounts only | `./bot account` adds a Microsoft account to the proxy; one account, so one bot |
+| Singleplayer world opened to LAN, or `online-mode=false` without a login mod | Nothing |
+| EasyAuth mod and a whitelist, in a Docker container on this computer | Set `MC_WHITELIST_FILE`. EasyAuth lets real accounts in as before and makes any other name log in with a password; `./bot setup` and `./bot add` register each bot, whitelist it and keep its password in `.env`, and the bot sends `/login <password>` when it joins |
+| A login mod on a server you do not run | Have the bots registered (and whitelisted) by its admin, then put `MC_PASSWORD_<Name>=<password>` in `.env` for each; the bot sends `/login <password>`. For another command, set `MC_JOIN_COMMAND` |
+| `online-mode=true` and nothing else | Only real accounts get in: `./bot account` adds a Microsoft account to the proxy. One account, so one bot, named as the account |
 
 With EasyAuth the whitelist must stay enforced: it is what stops a stranger from registering a new password
 account.
@@ -102,8 +117,9 @@ Changed code needs `./bot build` and then `./bot restart`. `./bot test` runs the
 ## Safety
 
 - `.env` holds the Claude token and the bots' passwords. Do not share it.
-- `allow_insecure_coding` is on in `settings.js`: a chat message from a player can make a bot write code and
-  run it (`!newAction`). The code runs in a sandbox inside the bots' container, which also holds the Claude
-  token and the bots' passwords, so this relies on the server admitting only trusted players. Turn it off for
-  a server that strangers can join. `code_timeout_mins` stops code that runs longer than 10 minutes.
+- With `ALLOW_INSECURE_CODING=true` a chat message from a player can make a bot write code and run it
+  (`!newAction`). The code runs in a sandbox inside the bots' container, which also holds the Claude token and
+  the bots' passwords, so turn it on only where the server admits only trusted players.
+  `code_timeout_mins` stops code that runs longer than 10 minutes.
+- Every request a player makes of a bot is billed to the Claude plan. `ONLY_CHAT_WITH` limits who can.
 - The bots' control port (MindServer, 8080) has no login. It is not published by `compose.yml`; keep it so.

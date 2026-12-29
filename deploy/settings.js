@@ -19,7 +19,7 @@ const settings = {
 
     "load_memory": true, // load memory from previous session
     "init_message": "上線後和大家簡短的打聲招呼吧", // sends to all on spawn
-    "only_chat_with": [], // users that the bots listen to and send general messages to. if empty it will chat publicly
+    "only_chat_with": (process.env.ONLY_CHAT_WITH ?? '').split(',').map(name => name.trim()).filter(Boolean), // users that the bots listen to and send general messages to. if empty it will chat publicly
 
     "speak": false,
     // allows all bots to speak through text-to-speech. 
@@ -32,7 +32,7 @@ const settings = {
     "max_ingame_chat_chars": 1000, // max number of characters allowed in a single in-game chat message (avoids being kicked for spam)
     "render_bot_view": false, // show what each bot sees on the mindserver page
 
-    "allow_insecure_coding": true, // allows newAction command and model can write/run code on your computer. enable at own risk
+    "allow_insecure_coding": process.env.ALLOW_INSECURE_CODING === 'true', // allows newAction command and model can write/run code on your computer. enable at own risk
     "allow_vision": "on_demand", // the camera runs only around a !lookAt, one per bot would cost too much memory otherwise
     "protect_builds": true, // moving, filling and digging down leave what players built standing, and the ground under it
     // the state and the inventory are in every prompt already: asking for them costs a request and tells nothing new

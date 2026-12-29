@@ -2,7 +2,8 @@
 # Management helper for the Mindcraft bot in this directory.
 set -euo pipefail
 
-cd "$(dirname "$(readlink -f "$0")")"
+# readlink -f follows a symlink to this script; a system without it runs the script by its own path
+cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")"
 
 usage() {
   cat <<'USAGE'
@@ -148,19 +149,65 @@ login() {
   read -rsp "Token: " token; echo
   [[ -n "$token" ]] || die "No token given."
   # keep the other entries of .env, such as the bots' server passwords
-  (umask 077; touch .env
-   { grep -v '^CLAUDE_CODE_OAUTH_TOKEN=' .env || true
-     printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$token"; } > .env.new
-   mv .env.new .env)
+  set_env CLAUDE_CODE_OAUTH_TOKEN "$token"
   echo "Saved to .env"
 }
 
 # ViaProxy writes its config at its first start. Two settings of it must differ from the defaults: the bot has
 # no Minecraft account for the proxy to verify, and the server is the one named in .env.
+server_address() {
+  local address
+  address="$(env_value MC_SERVER_ADDRESS)"; address="${address:-host.docker.internal:25565}"
+  [[ "$address" == *:* ]] || address="$address:25565"
+  [[ "$address" =~ ^[A-Za-z0-9._-]+:[0-9]+$ ]] || die "MC_SERVER_ADDRESS must be host or host:port, got $address"
+  printf '%s' "$address"
+}
+
+# a setting of .env replaced or added, the rest kept
+set_env() {
+  (umask 077; touch .env
+   KEY="$1" VALUE="$2" awk '
+     index($0, ENVIRON["KEY"] "=") == 1 { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; done = 1; next }
+     { print }
+     END { if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"] }' .env > .env.new
+   mv .env.new .env)
+}
+
+# asked once, when .env is new and somebody is there to answer
+ask_server() {
+  [[ -t 0 ]] || return 0
+  local answer
+  echo "Where is the Minecraft server?"
+  echo "  - on this computer, a server or a singleplayer world opened to LAN: host.docker.internal:<port>"
+  echo "  - anywhere else: its address, like play.example.com or 203.0.113.7:25565"
+  read -rp "Server [$(server_address)]: " answer
+  [[ -z "$answer" ]] || set_env MC_SERVER_ADDRESS "$answer"
+  server_address >/dev/null
+}
+
+# Tried from a container, as the proxy will: "host.docker.internal" means nothing on the host itself.
+check_server() {
+  local address="$1"
+  if docker run --rm --add-host host.docker.internal:host-gateway mindcraft-base:local node -e '
+      const [host, port] = process.argv[1].split(":");
+      const socket = require("net").connect({ host, port: Number(port), timeout: 5000 });
+      socket.on("connect", () => process.exit(0));
+      socket.on("error", () => process.exit(1));
+      socket.on("timeout", () => process.exit(1));' "$address" >/dev/null 2>&1; then
+    echo "The server at $address answers."
+  else
+    cat >&2 <<NOTE
+Note: nothing answers at $address yet. The bots start as soon as it does. Check that
+  - the server runs, or the singleplayer world is opened to LAN on that port,
+  - no firewall on the server's computer keeps the port closed,
+  - MC_SERVER_ADDRESS in .env is right (./bot setup again after changing it).
+NOTE
+  fi
+}
+
 configure_proxy() {
   local config=viaproxy/viaproxy.yml address
-  address="$(env_value MC_SERVER_ADDRESS)"; address="${address:-host.docker.internal:25565}"
-  [[ "$address" =~ ^[A-Za-z0-9._-]+:[0-9]+$ ]] || die "MC_SERVER_ADDRESS must be host:port, got $address"
+  address="$(server_address)"
   if [[ ! -f "$config" ]]; then
     # made here, by the host user: a folder Docker makes belongs to root and the proxy could not write to it
     mkdir -p viaproxy
@@ -176,21 +223,27 @@ configure_proxy() {
   fi
   grep -q '^  online-mode:' "$config" && grep -q '^  address:' "$config" ||
     die "$config has no online-mode or address line; set frontend.online-mode false and backend.address by hand."
-  sed -i -e 's|^  online-mode:.*|  online-mode: false|' -e "s|^  address:.*|  address: $address|" "$config"
-  echo "Proxy: bots reach the server at $address"
+  # by way of a second file: "sed -i" is not the same on Linux and macOS
+  sed -e 's|^  online-mode:.*|  online-mode: false|' -e "s|^  address:.*|  address: $address|" "$config" \
+    > "$config.new"
+  mv "$config.new" "$config"
+  check_server "$address"
 }
 
 setup() {
   command -v docker >/dev/null || die "Docker is needed: https://docs.docker.com/engine/install/"
   docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is needed."
   docker info >/dev/null 2>&1 || die "Docker does not answer; is it running, and may this user use it?"
-  [[ "$(id -u)" == 1000 ]] ||
+  # Docker Desktop (macOS, Windows) maps file owners itself; plain Linux does not
+  [[ "$(uname -s)" != Linux || "$(id -u)" == 1000 ]] ||
     echo "Note: the containers write as user 1000 and you are $(id -u); bots/ and viaproxy/ must be writable for 1000." >&2
 
   if [[ ! -f .env ]]; then
     (umask 077; cp .env.example .env)
     echo "Made .env from .env.example"
+    ask_server
   fi
+  server_address >/dev/null
   build_images
   [[ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]] || login
   configure_proxy
@@ -213,7 +266,7 @@ setup() {
   fi
 
   docker compose up -d
-  echo "Started: $(listed_bots | tr '\n' ' ')- ./bot logs follows them."
+  echo "Up: $(listed_bots | tr '\n' ' ')- they join once the server answers; ./bot logs follows them."
 }
 
 cmd="${1:-}"
@@ -262,6 +315,7 @@ case "$cmd" in
       -v "$PWD/../package.json:/app/package.json:ro" \
       -v "$PWD/make_profiles.mjs:/app/deploy/make_profiles.mjs:ro" -v "$PWD/add_bot.mjs:/app/deploy/add_bot.mjs:ro" \
       -v "$PWD/usage.mjs:/app/deploy/usage.mjs:ro" -v "$PWD/profile.json:/app/deploy/profile.json:ro" \
+      -v "$PWD/supervise.mjs:/app/deploy/supervise.mjs:ro" \
       -v "$PWD/bots:/app/deploy/bots:ro" -v "$PWD/bots.txt:/app/deploy/bots.txt:ro" \
       mindcraft-base:local npm test
     ;;
