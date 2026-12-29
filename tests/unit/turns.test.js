@@ -330,6 +330,37 @@ agentTest('an answer that was being written when a player typed !stop starts not
     }
 });
 
+agentTest('an interrupt refused for the cooldown wakes the bot when the cooldown is over, unless it read the message before', async () => {
+    setSettings({ ...base_settings, bot_interrupt_cooldown_secs: 0.3 });
+    agent.bot_interrupted_by = {};
+    const prompted = [];
+    agent.handleMessage = async (source, message) => { prompted.push(message); agent.prompts_started++; agent.prompts_finished++; };
+    try {
+        assert.equal(agent.receiveBotMessage('Other_ac', 'here is my plan', true).refused, undefined);
+        await sleep(2100); // interrupts are gathered for two seconds
+        assert.equal(prompted.length, 1);
+        // the cooldown runs from the first interrupt, so it is set anew for the second
+        agent.bot_interrupted_by.Other_ac.at = Date.now();
+        const state = agent.receiveBotMessage('Other_ac', 'agreed, go ahead', true);
+        assert.equal(state.refused, 'cooldown');
+        assert.equal(agent.bot_messages.length, 1, 'it waits like a message without interrupt');
+        await sleep(1000 + 2100);
+        assert.equal(prompted.length, 2, 'and wakes the bot once the cooldown is over');
+        assert.match(prompted[1], /agreed, go ahead/);
+        assert.equal(agent.bot_messages.length, 0);
+
+        // one that was read in a prompt meanwhile wakes nobody
+        agent.bot_interrupted_by.Other_ac.at = Date.now();
+        assert.equal(agent.receiveBotMessage('Other_ac', 'one more thing', true).refused, 'cooldown');
+        agent.waitingBotMessages();
+        await sleep(1000 + 2100);
+        assert.equal(prompted.length, 2);
+    } finally {
+        delete agent.handleMessage;
+        agent.bot_interrupted_by = {};
+    }
+});
+
 agentTest('open chat with other bots about is answered only when the MindServer says so, and kept as overheard otherwise', async () => {
     const { serverProxy } = await import('../../src/agent/mindserver_proxy.js');
     const real = serverProxy.routeChat;

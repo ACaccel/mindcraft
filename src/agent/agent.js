@@ -856,11 +856,13 @@ export class Agent {
      * One bot can not keep waking another: its interrupt is refused, and the message waits like any other, until
      * this agent has taken a turn since that bot's last interrupt, and until the cooldown since it has passed
      * (settings.bot_interrupt_cooldown_secs, 30 by default). The cooldown is what slows two bots that answer each
-     * other's interrupts with interrupts.
+     * other's interrupts with interrupts. An interrupt refused for the cooldown is not lost: the agent is woken
+     * with the message when the cooldown is over, if it has not read it by then. Without that an idle bot never
+     * saw the "go ahead" its partner sent right after a first message.
      * An agent that was told to be quiet (stfu) takes no interrupt at all, until a player speaks to it again.
      * @returns {{status: string, action?: string, refused?: string, wait?: number}} what the agent was doing, for
      *   the sender, and for an interrupt that was refused why: 'quiet', 'turn' or 'cooldown', with the seconds
-     *   left of the cooldown.
+     *   left of the cooldown, after which the agent is woken with the message.
      */
     receiveBotMessage(from, message, interrupt) {
         const state = this.getStatus();
@@ -877,7 +879,18 @@ export class Agent {
             }
         }
         if (!interrupt || state.refused) {
-            this.bot_messages.push({ from, message });
+            const waiting = { from, message };
+            this.bot_messages.push(waiting);
+            if (state.refused === 'cooldown') {
+                const timer = setTimeout(() => {
+                    // still unread: nothing prompted the agent meanwhile
+                    const at = this.bot_messages.indexOf(waiting);
+                    if (at < 0 || this.shut_up) return;
+                    this.bot_messages.splice(at, 1);
+                    this.receiveBotMessage(from, message, true);
+                }, state.wait * 1000);
+                timer.unref?.();
+            }
             return state;
         }
         this.bot_interrupted_by[from] = { at: Date.now(), after: null };

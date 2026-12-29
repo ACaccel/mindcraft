@@ -598,7 +598,7 @@ export const actionsList = [
                     else if (interrupt && !refused) state = 'Reading it now';
                     else if (refused === 'quiet') state = 'Not interrupted (told to be quiet)';
                     else if (refused === 'turn') state = 'Not interrupted (no turn taken since your last interrupt)';
-                    else if (refused === 'cooldown') state = 'Not interrupted (you interrupted them a moment ago)';
+                    else if (refused === 'cooldown') state = 'Not interrupted yet (you interrupted them a moment ago; they are woken with it shortly)';
                     else if (refused === 'judging') state = 'Not interrupted (your messages with them are being checked for going in circles)';
                     else if (status === 'acting' && action !== 'its goal') state = 'Busy, will see it when done';
                     else if (status === 'idle') state = "Idle, won't see it until woken";
@@ -617,11 +617,12 @@ export const actionsList = [
                 let not_woken = '';
                 if (refused === 'quiet') not_woken = `${name} was not interrupted: they have been told to be quiet and take no interrupts. `;
                 else if (refused === 'turn') not_woken = `${name} was not interrupted, since they have not taken a turn since your last interrupt. `;
-                else if (refused === 'cooldown') not_woken = `${name} was not interrupted, since you interrupted them a moment ago (${wait} s until you can again). `;
+                else if (refused === 'cooldown') not_woken = `${name} was not interrupted yet, since you interrupted them a moment ago: they are woken with it in ${wait} s, no need to send it again. `;
                 else if (refused === 'judging') not_woken = `${name} was not interrupted: you two have messaged back and forth for a while with nothing done, and it is being checked whether that is going anywhere. `;
                 if (status === 'acting' && action === 'its goal') return `${not_woken}${name} is working on a goal, they will see your message with their next prompt`;
                 if (status === 'acting') return `${not_woken}${name} is ${doing}, they will see your message when done`;
                 if (status === 'thinking') return `${not_woken}${name} is mid-turn, they will see your message with their next prompt, if they take one`;
+                if (refused === 'cooldown') return `${not_woken}${name} is idle until then`;
                 return `${not_woken}${name} is idle, they won't see your message until woken`;
             });
             return `Message sent${interrupt ? ' with interrupt' : ''}. ${told.join('. ')}.${held_note}`;
