@@ -1,25 +1,30 @@
-# Mindcraft bot for acserver
+# Mindcraft bots for acserver
 
-Runs one Mindcraft bot that joins the Minecraft server on this host
-(`/home/acaccel/minecraft-server`, port 25565) and takes its LLM requests
+Runs up to 10 Mindcraft bots that join the Minecraft server on this host
+(`/home/acaccel/minecraft-server`, port 25565) and take their LLM requests
 from Claude through the Claude Code CLI, billed to the signed-in Claude plan.
 
 | Path | Purpose |
 | --- | --- |
 | `bot` | Management command; run it without arguments for the list |
-| `profile.json` | Bot name and model |
+| `profile.json` | Models and prompts all bots share; `$PERSONA` stands for a bot's persona |
+| `bots/<Name>.json` | One bot: `name`, `nicknames`, `persona`, and any profile key it sets differently |
+| `bots.txt` | The bots that are online, one name per line, `#` comments |
+| `make_profiles.mjs` | Makes each listed bot's profile when the container starts |
+| `add_bot.mjs` | Helper of `bot add` |
 | `settings.js` | Mindcraft settings, mounted over the upstream file |
 | `compose.yml`, `Dockerfile` | The bot container and the ViaProxy container |
 | `viaproxy/` | ViaProxy config |
-| `.env` | Claude token written by `bot login`, and the bot's server password |
-| `../bots/<name>/` | The bot's memory: `memory.json` (conversation and recent summary), `facts.json` (lasting facts), `histories/` (every past conversation, searched when something comes up again) |
+| `.env` | Claude token written by `bot login`, and each bot's server password (`MC_PASSWORD_<Name>`) |
+| `../bots/<name>/` | A bot's memory: `memory.json` (conversation and recent summary), `facts.json` (lasting facts), `histories/` (every past conversation, searched when something comes up again) |
 
-## How the bot gets in
+## How the bots get in
 
 The server keeps `online-mode=true`. Its EasyAuth mod lets real accounts in
-as before and makes any other name log in with a password. The bot's name
+as before and makes any other name log in with a password. A bot's name
 must not belong to a real Minecraft account; it joins without an account and
-sends `/login <password>` (`MC_JOIN_COMMAND` in `.env`).
+sends `/login <password>` with its `MC_PASSWORD_<Name>`, or else sends
+`MC_JOIN_COMMAND`. Both are in `.env`.
 
 ## The proxy
 
@@ -37,23 +42,42 @@ proxy does not weaken them.
 
 ## First start
 
-1. `./bot login` and paste a token from `claude setup-token`.
-2. On the server: `mc cmd auth register <name> <password>`, and add the name
-   with its offline UUID to `data/whitelist.json`, then `mc cmd whitelist reload`.
-   `mc whitelist add` does not work for a name without an account.
-3. Add `MC_JOIN_COMMAND=/login <password>` to `.env`, set `name` in
-   `profile.json`, then `./bot up`.
+1. `./bot build`
+2. `./bot login` and paste a token from `claude setup-token`.
+3. Add `MC_WHITELIST_FILE=<server>/data/whitelist.json` to `.env`.
+4. For each bot in `bots.txt`: `./bot add <Name> --register-only`.
+5. `./bot up`
 
-## Changing the bot
+## Adding a bot
+
+1. `./bot add <Name> --dry-run` shows what will be done; leave `--dry-run` out to do it. It puts a password in
+   `.env`, registers and whitelists the name on the server, writes `bots/<Name>.json` and lists it in `bots.txt`.
+2. Edit `persona` and `nicknames` in `bots/<Name>.json`.
+3. `./bot restart`
+
+For a bot file that already exists, such as the commented-out examples: `./bot add <Name> --register-only`, then
+list it in `bots.txt` and `./bot restart`. To take a bot offline, comment it out in `bots.txt` and restart.
+
+Server settings in `.env`:
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `MC_SERVER_CONTAINER` | `minecraft` | Server commands go through `docker exec <container> rcon-cli` |
+| `MC_WHITELIST_FILE` | none | The server's `whitelist.json`. `whitelist add` does not work for a name without an account, so the entry is written there |
+
+Check the `Server:` line `bot add` prints: `rcon-cli` reports success even when the server refuses, for example
+a name that is already registered. Its old password then stays valid and the new one in `.env` does not work.
+
+## Changing the bots
 
 `./bot test` runs the unit tests on the working copy. `./bot build` then
-`./bot restart` puts changed code into the running bot; `profile.json` and
-`settings.js` are mounted, so for those `./bot restart` is enough.
+`./bot restart` puts changed code into the running bots; `profile.json`,
+`bots/`, `bots.txt` and `settings.js` are mounted, so for those `./bot restart` is enough.
 
 ## Notes
 
-- Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, then
-  `./bot restart`.
+- Model: `claude-code/sonnet` or `claude-code/haiku` in `profile.json`, or in a
+  bot file for that bot only, then `./bot restart`.
 - Talking while working: with `talk_while_working` on, a player who speaks
   while the bot works is answered by the chat model, and the work goes on
   unless the answer starts, stops or replaces it. Nearly the same line is not
@@ -106,7 +130,8 @@ proxy does not weaken them.
   With `work_model_plans` on, an answer of the chat model that would start work is asked of `goal_model`
   instead, so that the cheaper model only ever talks.
 - Usage: every model request is noted in `bots/<name>/usage.jsonl` with what it was for and its tokens;
-  `./bot usage [hours]` sums it.
+  `./bot usage [hours]` sums it,
+  with a line for each bot.
 - Nobody online: when no human player has been on the server for `pause_when_alone_secs` (300 here, `0`
   never), a goal still worked on is paused, and goes on by itself when a player is back, also after a restart.
 - Checked work: with `verify_work` on in `settings.js`, each action result ends with the blocks the bot broke
@@ -124,20 +149,24 @@ proxy does not weaken them.
   told.
 - Vision: the bot sees only when it uses `!lookAt`, which takes one picture
   and has the model describe it. Everything else it knows comes from text
-  commands such as `!scanBlocks`.
+  commands such as `!scanBlocks`. With `allow_vision` `"on_demand"` the camera
+  starts at a look and stops after 5 minutes without one, so the first look
+  takes longer; `true` keeps it running (about 700 MB of memory per bot).
+- Several bots: they start `agent_start_gap_secs` apart. Every listed bot hears
+  public chat, and each one costs its own model requests.
 - Mindcraft supports Minecraft up to 1.21.11. ViaProxy translates between
   that and the server's version, so a server upgrade needs a ViaProxy release
   that knows the new version (`docker compose pull viaproxy`).
-- `.env` holds the Claude token and the bot's password. Do not share it.
+- `.env` holds the Claude token and the bots' passwords. Do not share it.
 - The server whitelist must stay enforced: it is what stops a stranger from
   registering a new password account.
 - `./bot account` is only for a bot with a real Minecraft account, on a
   server without EasyAuth.
 - `allow_insecure_coding` is on: a chat message from a player can make the
   bot write code and run it (`!newAction`). The code runs in a sandbox
-  inside the bot's container, which also holds the Claude token and the
-  bot's password, so this relies on the whitelist admitting only trusted
+  inside the bots' container, which also holds the Claude token and the
+  bots' passwords, so this relies on the whitelist admitting only trusted
   players. `code_timeout_mins` stops code that runs longer than 10 minutes.
-- The bot's persona is the `conversing` prompt in `profile.json`. Its skin
+- A bot's persona is `persona` in its file, placed in the `conversing` prompt of `profile.json`. Its skin
   and the name prefix shown in game are set on the server (see the server's
   README), not here.

@@ -56,8 +56,14 @@ if (process.env.SETTINGS_JSON) {
 
 Mindcraft.init(false, settings.mindserver_port);
 
-for (let profile of settings.profiles) {
-    const profile_json = JSON.parse(readFileSync(profile, 'utf8'));
-    settings.profile = profile_json;
-    Mindcraft.createAgent(settings);
+for (const [index, profile] of settings.profiles.entries()) {
+    const start = () => {
+        const profile_json = JSON.parse(readFileSync(profile, 'utf8'));
+        settings.profile = profile_json;
+        Mindcraft.createAgent(settings);
+    };
+    // a server can refuse several logins in the same instant
+    const delay = index * (settings.agent_start_gap_secs || 0) * 1000;
+    if (delay) setTimeout(start, delay);
+    else start();
 }

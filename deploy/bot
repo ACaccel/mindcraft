@@ -15,12 +15,106 @@ Usage: bot <command>
   restart      Restart the bot, e.g. after editing profile.json
   status       Container state
   logs         Follow the bot log (Ctrl+C to leave)
+  add <Name> [--register-only] [--dry-run]
+               Make a new bot: password in .env, registration and whitelist on the server, bots/<Name>.json
+               and a line in bots.txt. --register-only skips the last two, for a bot file that is there
   account      Open the proxy console to add or select the Minecraft account
   test         Run the unit tests on the working copy, in the built image
   eval [args]  Run the behaviour scenarios against the real models (costs requests);
                --filter text, --repeat n, or "stop" to remove its server
-  usage [h]    What the model requests of the last h hours (default 24) cost, by purpose
+  usage [h]    What the model requests of the last h hours (default 24) cost, by bot and by purpose
 USAGE
+}
+
+die() { echo "$*" >&2; exit 1; }
+
+# a setting of the shell's environment, or else of .env
+env_value() {
+  local value="${!1:-}"
+  if [[ -z "$value" && -f .env ]]; then
+    value="$(grep "^$1=" .env | tail -n 1 | cut -d= -f2- || true)"
+    value="${value#[\"\']}"; value="${value%[\"\']}"
+  fi
+  printf '%s' "$value"
+}
+
+listed_bots() { sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' bots.txt; }
+
+add_bot_js() {
+  docker run --rm -i -v "$PWD/add_bot.mjs:/add_bot.mjs:ro" mindcraft-base:local node /add_bot.mjs "$@"
+}
+
+add_bot() {
+  local name="" register_only="" dry_run="" arg
+  for arg in "$@"; do
+    case "$arg" in
+      --register-only) register_only=1 ;;
+      --dry-run) dry_run=1 ;;
+      -*) die "Unknown option $arg" ;;
+      *) [[ -z "$name" ]] || die "Give one name."; name="$arg" ;;
+    esac
+  done
+  [[ "$name" =~ ^[A-Za-z0-9_]{3,16}$ ]] || die "A Minecraft name is 3 to 16 of A-Z, a-z, 0-9 and _."
+  if [[ -z "$register_only" ]]; then
+    # the server does not tell names apart by case
+    ! ls bots 2>/dev/null | grep -qix "$name.json" || die "bots/$name.json exists; see --register-only."
+    [[ "$(listed_bots | wc -l)" -lt 10 ]] || die "bots.txt already lists 10 bots."
+  fi
+
+  local container whitelist key="MC_PASSWORD_$name" password uuid
+  container="$(env_value MC_SERVER_CONTAINER)"; container="${container:-minecraft}"
+  whitelist="$(env_value MC_WHITELIST_FILE)"
+  local whitelist_help="Set MC_WHITELIST_FILE in deploy/.env to the server's whitelist.json, e.g. MC_WHITELIST_FILE=/path/to/server/data/whitelist.json"
+  password="$(env_value "$key")"
+
+  if [[ -n "$dry_run" ]]; then
+    uuid="$(add_bot_js uuid "$name")"
+    echo "Dry run, nothing is changed."
+    if [[ -n "$password" ]]; then echo "- keep $key, which .env has"
+    else echo "- append $key=******** to .env"; fi
+    echo "- docker exec $container rcon-cli auth register $name ********"
+    echo "- add {\"uuid\": \"$uuid\", \"name\": \"$name\"} to ${whitelist:-<MC_WHITELIST_FILE>}"
+    echo "- docker exec $container rcon-cli whitelist reload"
+    [[ -n "$register_only" ]] || echo "- write bots/$name.json and add $name to bots.txt"
+    [[ -n "$whitelist" ]] || die "$whitelist_help"
+    return
+  fi
+
+  # what can fail is tried before anything is changed
+  [[ -n "$whitelist" ]] || die "$whitelist_help"
+  [[ -f "$whitelist" && -w "$whitelist" ]] || die "Cannot write $whitelist"
+  add_bot_js whitelist "$name" < "$whitelist" >/dev/null
+  docker exec "$container" rcon-cli list >/dev/null || die "Cannot reach the server in container $container."
+
+  if [[ -z "$password" ]]; then
+    password="$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')"
+    (umask 077; touch .env
+     [[ -z "$(tail -c 1 .env)" ]] || echo >> .env
+     printf '%s=%s\n' "$key" "$password" >> .env)
+    echo "Saved $key to .env"
+  fi
+
+  local reply entries
+  reply="$(docker exec "$container" rcon-cli auth register "$name" "$password" 2>&1)" ||
+    die "Registering failed: ${reply//"$password"/********}"
+  echo "Server: ${reply//"$password"/********}"
+  entries="$(add_bot_js whitelist "$name" < "$whitelist")"
+  # written in place: the server's container sees the same file, with the same owner
+  printf '%s\n' "$entries" > "$whitelist"
+  docker exec "$container" rcon-cli whitelist reload
+
+  if [[ -n "$register_only" ]]; then
+    echo "Registered. List $name in bots.txt and run ./bot restart to bring it online."
+    return
+  fi
+  local template
+  template="$(add_bot_js template "$name")"
+  printf '%s\n' "$template" > "bots/$name.json"
+  if ! listed_bots | grep -qix "$name"; then
+    [[ -z "$(tail -c 1 bots.txt)" ]] || echo >> bots.txt
+    echo "$name" >> bots.txt
+  fi
+  echo "Now edit the persona in bots/$name.json, then run ./bot restart."
 }
 
 cmd="${1:-}"
@@ -56,6 +150,10 @@ case "$cmd" in
   logs)
     docker compose logs -f --tail=100 mindcraft
     ;;
+  add)
+    shift
+    add_bot "$@"
+    ;;
   account)
     echo "Commands: account add microsoft | account list | account select <id>"
     echo "Leave with Ctrl+P then Ctrl+Q (Ctrl+C would stop the proxy)."
@@ -69,6 +167,9 @@ case "$cmd" in
       -v "$PWD/../src:/app/src:ro" -v "$PWD/../tests:/app/tests:ro" \
       -v "$PWD/../profiles:/app/profiles:ro" -v "$PWD/../settings.js:/app/settings.js:ro" \
       -v "$PWD/../package.json:/app/package.json:ro" \
+      -v "$PWD/make_profiles.mjs:/app/deploy/make_profiles.mjs:ro" -v "$PWD/add_bot.mjs:/app/deploy/add_bot.mjs:ro" \
+      -v "$PWD/usage.mjs:/app/deploy/usage.mjs:ro" -v "$PWD/profile.json:/app/deploy/profile.json:ro" \
+      -v "$PWD/bots:/app/deploy/bots:ro" -v "$PWD/bots.txt:/app/deploy/bots.txt:ro" \
       mindcraft-base:local npm test
     ;;
   eval)
@@ -94,22 +195,30 @@ case "$cmd" in
     cp ../bots/*.js ../results/eval-bots/ # the code templates the agent reads from its bots folder
     token="$(grep '^CLAUDE_CODE_OAUTH_TOKEN=' .env | cut -d= -f2-)"
     shift
+    # the profile of the first listed bot, made as at the bot's start
+    first="$(listed_bots | head -n 1)"
     # --init and xvfb as in compose.yml: a scenario that turns vision on draws with OpenGL
     CLAUDE_CODE_OAUTH_TOKEN="$token" docker run --rm --init --network mindcraft-eval \
       -e CLAUDE_CODE_OAUTH_TOKEN -e NODE_OPTIONS=--dns-result-order=ipv4first \
       -v "$PWD/../src:/app/src:ro" -v "$PWD/../tests:/app/tests:ro" -v "$PWD/../profiles:/app/profiles:ro" \
       -v "$PWD/../settings.js:/app/settings.js:ro" -v "$PWD/../package.json:/app/package.json:ro" \
-      -v "$PWD/../main.js:/app/main.js:ro" -v "$PWD/profile.json:/eval/profile.json:ro" \
+      -v "$PWD/../main.js:/app/main.js:ro" -v "$PWD/profile.json:/app/deploy/profile.json:ro" \
+      -v "$PWD/make_profiles.mjs:/app/deploy/make_profiles.mjs:ro" \
+      -v "$PWD/bots:/app/deploy/bots:ro" -v "$PWD/bots.txt:/app/deploy/bots.txt:ro" \
       -v "$PWD/../results/eval:/app/results/eval" -v "$PWD/../results/eval-bots:/app/bots" \
-      mindcraft-acserver:local xvfb-run -a node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
-      --profile /eval/profile.json --out /app/results/eval "$@"
+      mindcraft-acserver:local sh -c 'node deploy/make_profiles.mjs deploy/bots deploy/bots.txt deploy/profile.json /tmp/profiles &&
+        first="$1" && shift && exec xvfb-run -a node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
+        --profile "/tmp/profiles/$first.json" --out /app/results/eval "$@"' sh "$first" "$@"
     ;;
   usage)
-    # the log is written by the bot for every model request that reports its token use
-    log="$(ls "$PWD"/../bots/*/usage.jsonl 2>/dev/null | head -n 1)"
-    [[ -n "$log" ]] || { echo "No usage log yet under bots/" >&2; exit 1; }
-    docker run --rm -v "$log:/usage.jsonl:ro" -v "$PWD/usage.mjs:/usage.mjs:ro" \
-      mindcraft-base:local node /usage.mjs /usage.jsonl "${2:-24}"
+    # the log is written by each bot for every model request that reports its token use
+    logs=()
+    for log in ../bots/*/usage.jsonl; do
+      [[ -f "$log" ]] && logs+=("/bots/${log#../bots/}")
+    done
+    [[ ${#logs[@]} -gt 0 ]] || die "No usage log yet under bots/"
+    docker run --rm -v "$PWD/../bots:/bots:ro" -v "$PWD/usage.mjs:/usage.mjs:ro" \
+      mindcraft-base:local node /usage.mjs "${logs[@]}" "${2:-24}"
     ;;
   *)
     usage

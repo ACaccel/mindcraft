@@ -17,7 +17,7 @@ How this fork of `mindcraft-bots/mindcraft` is put together. Terms in bold are d
 | Skills | `src/agent/library/` | What happens in the game: moving, digging, placing, crafting, and the protection of **builds** |
 | Modes and reflexes | `src/agent/modes.js`, `reflexes.js` | Behaviour that runs every tick without the model |
 | Models | `src/models/` | One file per provider; `prompter.js` fills the prompts and picks the model for each kind of request |
-| Deployment | `deploy/` | The live bot: Docker image, settings, profile, and the proxy it joins the server through |
+| Deployment | `deploy/` | The live bots: Docker image, settings, profiles, and the proxy it joins the server through |
 
 ## Data flow
 

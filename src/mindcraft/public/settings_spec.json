@@ -61,6 +61,11 @@
         "description": "Whether to allow vision capabilities: true, false, or \"on_demand\" to run the camera only when the model looks",
         "default": false
     },
+    "agent_start_gap_secs": {
+        "type": "number",
+        "description": "Seconds between the starts of several agents, so that they do not all log in at once",
+        "default": 0
+    },
     "blocked_actions": {
         "type": "array",
         "description": "List of actions that are blocked",

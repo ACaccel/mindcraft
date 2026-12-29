@@ -1,0 +1,5 @@
+# The bots that are online, one name per line. Each needs bots/<Name>.json and,
+# on a server with a login mod, a password (./bot add <Name> --register-only).
+Konata_ac
+# Kagami_ac
+# Tsukasa_ac

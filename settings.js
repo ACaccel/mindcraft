@@ -25,6 +25,7 @@ const settings = {
         // using more than 1 profile requires you to /msg each bot indivually
         // individual profiles override values from the base profile
     ],
+    "agent_start_gap_secs": 0, // seconds between the starts of several agents, so they do not all log in at once
 
     "load_memory": false, // load memory from previous session
     "init_message": "Respond with hello world and your name", // sends to all on spawn

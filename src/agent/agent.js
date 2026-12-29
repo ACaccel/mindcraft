@@ -24,6 +24,7 @@ import { claimsOf } from '../mindcraft/board.js';
 import { serverProxy, sendOutputToServer } from './mindserver_proxy.js';
 import settings from './settings.js';
 import { speak } from './speak.js';
+import { joinCommand } from './join_command.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 
 export class Agent {
@@ -145,8 +146,9 @@ export class Agent {
             // for servers with an auth plugin, e.g. "/login <password>". Sent here and not on spawn: such a
             // plugin can hold back what the spawn waits for until the bot has logged in. From the
             // environment, because it holds a password.
-            if (process.env.MC_JOIN_COMMAND)
-                setTimeout(() => this.bot.chat(process.env.MC_JOIN_COMMAND), 1000);
+            const join_command = joinCommand(this.name, process.env);
+            if (join_command)
+                setTimeout(() => this.bot.chat(join_command), 1000);
 
             // Set skin for profile, requires Fabric Tailor. (https://modrinth.com/mod/fabrictailor)
             if (this.prompter.profile.skin)

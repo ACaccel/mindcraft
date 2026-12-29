@@ -1,3 +1,8 @@
+import { readdirSync } from 'fs';
+
+// one profile for each bot in bots.txt, made by make_profiles.mjs before the start (compose.yml)
+const PROFILES_DIR = '/tmp/profiles';
+
 const settings = {
     "minecraft_version": "1.21.6", // the proxy translates this to the server's version // or specific version like "1.21.6"
     "host": "viaproxy", // the proxy service in compose.yml // or "localhost", "your.ip.address.here"
@@ -8,23 +13,9 @@ const settings = {
     "mindserver_port": 8080,
     
     "base_profile": "assistant", // survival, assistant, creative, or god_mode
-    "profiles": [
-        "./profiles/acserver.json", // deploy/profile.json
-        // "./profiles/gpt.json",
-        // "./profiles/claude.json",
-        // "./profiles/claude_code.json",
-        // "./profiles/gemini.json",
-        // "./profiles/llama.json",
-        // "./profiles/qwen.json",
-        // "./profiles/grok.json",
-        // "./profiles/mistral.json",
-        // "./profiles/deepseek.json",
-        // "./profiles/mercury.json",
-        // "./profiles/andy-4.json", // Supports up to 75 messages!
-
-        // using more than 1 profile requires you to /msg each bot indivually
-        // individual profiles override values from the base profile
-    ],
+    "profiles": readdirSync(PROFILES_DIR).filter(file => file.endsWith('.json')).sort()
+        .map(file => `${PROFILES_DIR}/${file}`),
+    "agent_start_gap_secs": 5, // bots log in one after another, this far apart
 
     "load_memory": true, // load memory from previous session
     "init_message": "上線後和大家簡短的打聲招呼吧", // sends to all on spawn
@@ -42,7 +33,7 @@ const settings = {
     "render_bot_view": false, // show what each bot sees on the mindserver page
 
     "allow_insecure_coding": true, // allows newAction command and model can write/run code on your computer. enable at own risk
-    "allow_vision": true, // allows vision model to interpret screenshots as inputs
+    "allow_vision": "on_demand", // the camera runs only around a !lookAt, one per bot would cost too much memory otherwise
     "protect_builds": true, // moving, filling and digging down leave what players built standing, and the ground under it
     // the state and the inventory are in every prompt already: asking for them costs a request and tells nothing new
     "blocked_actions" : ["!stats", "!inventory"], // commands to disable and remove from docs. Ex: ["!setMode"]
