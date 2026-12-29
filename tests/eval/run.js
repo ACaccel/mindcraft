@@ -183,11 +183,14 @@ async function main() {
                 const started = Date.now();
                 let error = null, notes = '';
                 try {
-                    for (const [i, name] of names.entries()) {
+                    // side by side, two blocks apart. Moved before the game mode is set: a bot that came back in the
+                    // air where the last run's platform stood is still falling, and made mortal in the air it dies
+                    // on the platform of the fall it brought along
+                    for (const [i, name] of names.entries()) await world.teleport(HOME[0], HOME[1], HOME[2] + 2 * i, name);
+                    await sleep(1500);
+                    for (const name of names) {
                         await world.command(`/gamemode ${scenario.gamemode ?? 'survival'} ${name}`);
                         await world.command(`/clear ${name}`);
-                        // side by side, two blocks apart
-                        await world.teleport(HOME[0], HOME[1], HOME[2] + 2 * i, name);
                     }
                     await sleep(1500);
                     await scenario.setup?.(context);
