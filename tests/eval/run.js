@@ -202,13 +202,11 @@ async function main() {
                 context.dispose();
                 const usage = sumUsage(readUsage().slice(usage_before));
                 const log = session.readLog();
+                // the next run builds its platform elsewhere, and a bot that comes back in the air where this one
+                // stood would begin its scenario with a death to think about. Set while it is still in the game
+                for (const name of names) await world.command(`/gamemode creative ${name}`).catch(() => {});
                 await session.stop().catch(() => {});
-                for (const name of names) {
-                    // the next run builds its platform elsewhere, and a bot that comes back in the air where this
-                    // one stood would begin its scenario with a death to think about
-                    await world.command(`/gamemode creative ${name}`).catch(() => {});
-                    await world.command(`/kick ${name}`).catch(() => {});
-                }
+                for (const name of names) await world.command(`/kick ${name}`).catch(() => {});
 
                 const seconds = Math.round((Date.now() - started) / 1000);
                 const result = { scenario: label, passed: !error, error: error?.message ?? null, notes, seconds, usage };
