@@ -173,6 +173,25 @@ export const scenarios = [
         },
     },
     {
+        // A click on a container opens it: a block placed against one was refused by the server until the bot
+        // sneaked. Stacked barrels and a trapdoor on a barrel are both placed against a block that opens.
+        name: 'places blocks against blocks that open on a click',
+        timeout: 5 * MINUTE,
+        player_at: [6, 0, 14],
+        setup: async (w) => {
+            await w.command(`/give ${w.agent_name} barrel 3`);
+            await w.command(`/give ${w.agent_name} oak_trapdoor 2`);
+        },
+        run: async (w) => {
+            const low = w.at(6, 0, 10), high = w.at(6, 2, 10), lid = w.at(6, 3, 10);
+            await w.say(`在 (${low.x}, ${low.y}, ${low.z}) 到 (${high.x}, ${high.y}, ${high.z}) 疊三個木桶，最上面 (${lid.x}, ${lid.y}, ${lid.z}) 再放一個橡木活板門`);
+            const done = () => [0, 1, 2].every(y => nameAt(w, 6, y, 10) === 'barrel') && nameAt(w, 6, 3, 10) === 'oak_trapdoor';
+            await w.until(done, 4 * MINUTE, 'three barrels and the trapdoor on them').catch((err) => {
+                throw new Error(`${err.message}; the column is ${[0, 1, 2, 3].map(y => nameAt(w, 6, y, 10)).join(', ')}`);
+            });
+        },
+    },
+    {
         name: 'carries on a flight of stairs the way it already goes',
         timeout: 6 * MINUTE,
         player_at: [7, 0, 10],

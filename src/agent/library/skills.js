@@ -2876,6 +2876,14 @@ async function placeFacing(bot, item_name, blockType, against, face, target, fac
     return false;
 }
 
+// blocks that answer a click themselves: containers, work blocks, and what opens, turns or switches
+const OPENS_ON_CLICK = /(^|_)(chest|barrel|shulker_box|furnace|smoker|hopper|dropper|dispenser|crafter|brewing_stand|crafting_table|anvil|enchanting_table|loom|stonecutter|grindstone|cartography_table|smithing_table|lectern|beacon|bell|jukebox|note_block|repeater|comparator|daylight_detector|lever|button|trapdoor|door|fence_gate|bed|sign|cake|flower_pot|decorated_pot|chiseled_bookshelf|respawn_anchor|command_block)$|^potted_/;
+
+/** Whether a click on this block does something to it instead of placing what is in hand against it. */
+export function opensOnClick(name) {
+    return OPENS_ON_CLICK.test(name ?? '') && !/^iron_(door|trapdoor)$/.test(name);
+}
+
 export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontCheat=false) {
     /**
      * Place the given block type at the given position. It will build off from any adjacent blocks. Will fail if there is a block in the way or nothing to build off of. In creative mode the item is supplied automatically, it does not need to be in your inventory.
@@ -3106,6 +3114,13 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         }
     }
 
+    // A click on a chest, a trapdoor or a crafting table opens or turns it instead of placing against it, unless
+    // the player sneaks: so the bot does, begun a few ticks before so that the server knows.
+    const sneaks = opensOnClick(buildOffBlock.name) && !bot.getControlState('sneak');
+    if (sneaks) {
+        bot.setControlState('sneak', true);
+        await bot.waitForTicks(3);
+    }
     // will throw error if an entity is in the way, and sometimes even if the block was placed
     try {
         if (item_name.includes('bucket')) {
@@ -3129,6 +3144,7 @@ export async function placeBlock(bot, blockType, x, y, z, placeOn='bottom', dont
         return false;
     }
     finally {
+        if (sneaks) bot.setControlState('sneak', false);
         // the cell was free: what stands in it now the bot put there, and may take up again wherever that is,
         // a crafting table in somebody's house or a step it placed the wrong way round
         builtAreas(bot).markOwn(bot.blockAt(target_dest));
