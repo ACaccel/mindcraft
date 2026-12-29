@@ -20,7 +20,7 @@ const logs = files.map(file => ({
 }));
 const rows = logs.flatMap(log => log.rows);
 
-const emptySum = () => ({ requests: 0, input: 0, cached: 0, written: 0, output: 0, ms: 0 });
+const emptySum = () => ({ requests: 0, input: 0, cached: 0, written: 0, written_1h: 0, output: 0, ms: 0 });
 const groups = new Map();
 for (const row of rows) {
     for (const key of [`${row.kind} (${row.model})`, 'all']) {
@@ -34,14 +34,18 @@ function add(sum, row) {
     sum.input += row.input;
     sum.cached += row.cached;
     sum.written += row.cache_written ?? 0;
+    // a row from before the lifetime was noted was written for an hour, as the CLI did then
+    sum.written_1h += row.cache_written_1h ?? row.cache_written ?? 0;
     sum.output += row.output;
     sum.ms += row.ms;
 }
 console.log(`Requests in the last ${hours} hours: ${rows.length}`);
 const pad = (value, width) => String(value).padStart(width);
 // "weighed" is the input at what it costs next to plain input: read from the cache a tenth, written to the cache
-// (for an hour, as the CLI does) twice, and output five times. A rough measure for comparing before and after.
-const weighed = (sum) => Math.round(0.1 * sum.cached + 2 * sum.written + (sum.input - sum.cached - sum.written) + 5 * sum.output);
+// twice when kept for an hour and 1.25 times when kept for five minutes, and output five times. A rough measure
+// for comparing before and after.
+const weighed = (sum) => Math.round(0.1 * sum.cached + 2 * sum.written_1h + 1.25 * (sum.written - sum.written_1h) +
+    (sum.input - sum.cached - sum.written) + 5 * sum.output);
 if (logs.length > 1) {
     for (const log of logs) {
         const sum = emptySum();

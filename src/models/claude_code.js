@@ -12,6 +12,10 @@ import { strictFormat, CACHE_BREAK } from '../utils/text.js';
 //   "model": { "model": "claude-code/opus", "params": { "effort": "low", "cli_path": "C:/path/to/claude.exe" } }
 //
 // params.cache_conversation: false sends the conversation the way it was before it was laid out for the cache.
+// params.cache_ttl: "5m" keeps what is cached for five minutes instead of an hour. Writing to the cache then costs
+//   1.25 times plain input instead of twice, and a request that comes later than that finds nothing: for a model
+//   whose requests follow each other closely.
+// params.cache: false writes nothing to the cache, for requests that never share a beginning with another one.
 //
 // The model is an alias (sonnet, opus, haiku, fable) or a full model name, and the CLI's default when
 // left out. params.cli_path is only needed when `claude` is not on the PATH.
@@ -22,7 +26,9 @@ import { strictFormat, CACHE_BREAK } from '../utils/text.js';
 //
 // A system prompt is cached whole or not at all: one changed character at its end and all of it is read anew. So
 // a prompt with a $CACHE_BREAK is split there. What comes before, which should be the same for every request, is
-// the system prompt, and what comes after, like the bot's state, goes in front of the conversation.
+// the system prompt, and what comes after, like the bot's state, follows the conversation. With two breaks the
+// part between them is what changes about as rarely as the conversation is cut short, like what the bot
+// remembers: it goes in front of the conversation, where it is read from the cache along with it.
 
 const TIMEOUT_MS = 5 * 60 * 1000;
 // an empty folder to run in, so no project files or instructions are picked up
@@ -45,8 +51,11 @@ export class ClaudeCode {
     async sendRequest(turns, systemMessage) {
         console.log(`Awaiting Claude Code response from ${this.model_name || 'the default model'}...`);
         try {
-            const [system, ...state] = (systemMessage || '').split(CACHE_BREAK);
-            const res = await this._run(flatten(strictFormat(turns), state.join('\n').trim(), this.params.cache_conversation !== false), system);
+            const [system, ...rest] = (systemMessage || '').split(CACHE_BREAK);
+            const known = rest.length > 1 ? rest.shift().trim() : '';
+            const cache = this.params.cache !== false && this.params.cache_conversation !== false;
+            const res = await this._run(flatten(strictFormat(turns), rest.join('\n').trim(),
+                { cache, known, ttl: this._ttl() }), system);
             console.log('Received.');
             return res;
         } catch (err) {
@@ -58,6 +67,11 @@ export class ClaudeCode {
             }
             return 'My brain disconnected, try again.';
         }
+    }
+
+    // the lifetime of the mark set here has to be the CLI's own: a shorter one in front of it is refused
+    _ttl() {
+        return this.params.cache_ttl === '5m' ? '5m' : '1h';
     }
 
     async sendVisionRequest(turns, systemMessage, imageBuffer) {
@@ -113,6 +127,8 @@ export class ClaudeCode {
             CLAUDE_CODE_ENABLE_AWAY_SUMMARY: '0',
             CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1',
         });
+        if (this.params.cache === false) env.DISABLE_PROMPT_CACHING = '1';
+        else if (this._ttl() === '5m') env.FORCE_PROMPT_CACHING_5M = '1';
 
         return new Promise((resolve, reject) => {
             // an npm install of the CLI is a .cmd file on Windows, which only starts through a shell
@@ -167,10 +183,11 @@ export class ClaudeCode {
 // cache, so with the state in front, or without a mark of its own, the conversation was written to the cache
 // anew with every request and never read from it. Marked, the next request finds the turns it shares with this
 // one: a block boundary is where an earlier request's cache can be picked up, which is why turns are not merged.
-// The mark's lifetime has to be the CLI's own (an hour): a shorter one in front of it is refused.
-function flatten(messages, state = '', cache = true) {
+// `known` leads the message as a block of its own, so that the conversation behind it stays in the cache for as
+// long as it does not change.
+function flatten(messages, state = '', { cache = true, known = '', ttl = '1h' } = {}) {
     const blocks = (content) => typeof content === 'string' ? [{ type: 'text', text: content }] : content;
-    if (messages.length === 1 && !state) return blocks(messages[0].content);
+    if (messages.length === 1 && !state && !known) return blocks(messages[0].content);
 
     const out = [];
     const add = (block, merge) => {
@@ -182,6 +199,7 @@ function flatten(messages, state = '', cache = true) {
     if (!cache) {
         // the layout from before the conversation was cached: the state leads, and everything is one text
         const text = (text) => add({ type: 'text', text }, true);
+        if (known) text(known + '\n\n');
         if (state) text(state + '\n\n');
         text('This is the conversation so far. You are the assistant in it.\n\n');
         for (const msg of messages) {
@@ -193,6 +211,7 @@ function flatten(messages, state = '', cache = true) {
         return out;
     }
 
+    if (known) add({ type: 'text', text: `${known}\n\n` });
     add({ type: 'text', text: 'This is the conversation so far. You are the assistant in it.\n\n' });
     for (const msg of messages) {
         // a turn is one block, or one for each stretch of text between its images
@@ -201,7 +220,7 @@ function flatten(messages, state = '', cache = true) {
         blocks(msg.content).forEach(block => add(block, out.length > first));
         add({ type: 'text', text: '\n</turn>\n' }, out.length > first);
     }
-    out[out.length - 1].cache_control = { type: 'ephemeral', ttl: '1h' };
+    out[out.length - 1].cache_control = ttl === '5m' ? { type: 'ephemeral' } : { type: 'ephemeral', ttl };
     add({ type: 'text', text: (state ? `\nThis is how things are right now:\n${state}\n` : '') + ending });
     return out;
 }
