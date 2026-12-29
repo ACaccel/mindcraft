@@ -70,7 +70,9 @@ export class TestAgent {
 /**
  * Starts main.js with one mock-model agent and waits for it to join the world.
  * @param {object} options - name, rules for the mock model, port of the MindServer, and host/mc_port of the world.
- * @returns {object} agent, a path to the log of everything the processes print, and stop().
+ *   others: [{name, profile}] starts more agents beside it, each with a profile of its own, under the one MindServer.
+ * @returns {object} agent, others (the further agents by name), a path to the log of everything the processes print,
+ *   and stop().
  */
 export async function startAgent(options) {
     const name = options.name ?? 'test_agent';
@@ -86,8 +88,15 @@ export async function startAgent(options) {
         modes: ALL_MODES_OFF,
     }, null, 4));
 
+    const others = options.others ?? [];
+    const other_paths = others.map(other => {
+        const file = path.join(dir, `${other.name}.json`);
+        writeFileSync(file, JSON.stringify({ ...other.profile, name: other.name }, null, 4));
+        return file;
+    });
+
     const settings = {
-        profiles: [profile_path],
+        profiles: [profile_path, ...other_paths],
         mindserver_port: port,
         render_bot_view: false,
         bot_view_distance: 6, // what the test server's cap gave before it was raised for a player
@@ -137,12 +146,17 @@ export async function startAgent(options) {
     const agent = new TestAgent(name, socket);
     agent.process_started = Date.now();
     socket.on('connect', () => socket.emit('listen-to-agents'));
+    const other_agents = Object.fromEntries(others.map(other => [other.name, new TestAgent(other.name, socket)]));
     try {
         await waitFor(() => exited || agent.state?.gameplay, 60000, `${name} to join the world`);
         if (exited) throw new Error('main.js exited before the agent joined');
+        for (const other of Object.values(other_agents)) {
+            await waitFor(() => exited || other.state?.gameplay, 60000, `${other.name} to join the world`);
+            if (exited) throw new Error('main.js exited before every agent joined');
+        }
     } catch (err) {
         await stop();
         throw new Error(`${err.message}. Last output:\n${readLog().split('\n').slice(-20).join('\n')}`);
     }
-    return { agent, log_path, readLog, stop };
+    return { agent, others: other_agents, log_path, readLog, stop };
 }

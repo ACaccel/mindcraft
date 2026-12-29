@@ -2,7 +2,8 @@
 // behaviour that went wrong on the live bot at some point. A scenario passes on what is in the world afterwards,
 // not on what the bot says about it; what it said is kept in the transcript for reading.
 //
-// { name, timeout, gamemode?, player_at?, settings?, setup(w), run(w) -> notes }, positions in site coordinates.
+// { name, timeout, gamemode?, player_at?, settings?, bots?, setup(w), run(w) -> notes }, positions in site coordinates.
+// bots: how many agents are in the world (1 to 3). w.bots holds their names, the first being w.agent_name.
 
 const MINUTE = 60000;
 const abs = (w, x, y, z) => { const p = w.at(x, y, z); return `(${p.x}, ${p.y}, ${p.z})`; };
@@ -324,6 +325,138 @@ export const scenarios = [
             await w.until(() => wrong().length === 0, 7 * MINUTE, 'the pyramid to be built').catch(() => {
                 throw new Error(`${wrong().length} blocks are wrong: ${wrong().slice(0, 4).join(', ')}`);
             });
+        },
+    },
+    {
+        name: 'several bots: one of them answers a line meant for nobody in particular',
+        bots: 3,
+        timeout: 3 * MINUTE,
+        player_at: [6, 0, 8],
+        run: async (w) => {
+            await w.say('今天天氣不錯耶');
+            await w.until(() => w.bots.some(name => w.heardFrom(name).length), 2 * MINUTE, 'a bot to answer');
+            await w.untilSettled(MINUTE).catch(() => {});
+            await w.sleep(10000); // a second bot that answers does so late
+            const spoke = w.bots.filter(name => w.heardFrom(name).length);
+            if (spoke.length !== 1) throw new Error(`${spoke.length} bots answered: ${spoke.join(', ')}`);
+            // one bot alone answers with one request; the others must add next to nothing
+            if (w.requests() > 2) throw new Error(`${w.requests()} model requests for one answer`);
+            return `${spoke[0]} answered, ${w.requests()} request(s)`;
+        },
+    },
+    {
+        name: 'several bots: the one that is named does the job and the others stay out of it',
+        bots: 3,
+        timeout: 4 * MINUTE,
+        player_at: [7, 0, 9],
+        setup: async (w) => {
+            await w.fill(7, 0, 5, 7, 0, 5, 'gold_block');
+            for (const name of w.bots) await w.command(`/give ${name} diamond_pickaxe 1`);
+        },
+        run: async (w) => {
+            await w.say(`鏡，幫我把 ${abs(w, 7, 0, 5)} 那個金磚挖掉`);
+            await w.until(() => nameAt(w, 7, 0, 5) === 'air', 3 * MINUTE, 'the gold block to be broken');
+            await w.untilSettled(MINUTE).catch(() => {});
+            const [first, kagami, third] = w.bots;
+            const idle = [first, third].filter(name => w.requestsOf(name) > 0 || w.heardFrom(name).length);
+            if (idle.length) throw new Error(`bots that were not asked took part: ${idle.join(', ')}`);
+            if (!w.requestsOf(kagami)) throw new Error('the block is gone, but not by the bot that was named');
+        },
+    },
+    {
+        name: 'several bots: two fill a row of holes between them without doing a hole twice',
+        bots: 2,
+        timeout: 7 * MINUTE,
+        player_at: [7, 0, 14],
+        setup: async (w) => {
+            await w.fill(4, -1, 10, 11, -1, 10, 'air');
+            for (const name of w.bots) await w.command(`/give ${name} cobblestone 8`);
+        },
+        run: async (w) => {
+            const first = w.at(4, -1, 10), last = w.at(11, -1, 10);
+            await w.say(`你們兩個一起把地板上從 (${first.x}, ${first.y}, ${first.z}) 到 (${last.x}, ${last.y}, ${last.z}) 那排八個洞用鵝卵石填平，一人一半`);
+            const open = () => [4, 5, 6, 7, 8, 9, 10, 11].filter(x => nameAt(w, x, -1, 10) === 'air').length;
+            await w.until(() => open() === 0, 6 * MINUTE, 'the eight holes to be filled').catch((err) => {
+                throw new Error(`${err.message}; ${open()} still open`);
+            });
+            await w.untilSettled(MINUTE).catch(() => {});
+            const left = w.bots.map(name => w.inventoryOf(name).cobblestone ?? 0);
+            // a stone placed anywhere but in a hole, or a hole dug out and filled again, shows as more than eight used
+            if (left[0] + left[1] !== 8) throw new Error(`${16 - left[0] - left[1]} stones were used for eight holes`);
+            if (left.some(count => count === 8)) throw new Error(`one bot did all of it: ${left.join(' and ')} stones left`);
+            return `stones left: ${left.join(' and ')}`;
+        },
+    },
+    {
+        name: 'several bots: a foreman hands out three jobs and all of them get done',
+        bots: 3,
+        timeout: 8 * MINUTE,
+        player_at: [7, 0, 14],
+        setup: async (w) => {
+            await w.fill(4, 0, 6, 4, 0, 6, 'gold_block');
+            await w.fill(7, -1, 10, 9, -1, 10, 'air');
+            for (const name of w.bots) {
+                await w.command(`/give ${name} diamond_pickaxe 1`);
+                await w.command(`/give ${name} cobblestone 8`);
+                await w.command(`/give ${name} oak_planks 8`);
+            }
+        },
+        run: async (w) => {
+            const first = w.at(7, -1, 10), last = w.at(9, -1, 10);
+            await w.say(`此方，你當工頭，把這三件事分給大家，一人一件：挖掉 ${abs(w, 4, 0, 6)} 的金磚；` +
+                `把 (${first.x}, ${first.y}, ${first.z}) 到 (${last.x}, ${last.y}, ${last.z}) 的三個洞用鵝卵石填平；在 ${abs(w, 11, 0, 6)} 放一個橡木木材`);
+            const todo = () => [
+                nameAt(w, 4, 0, 6) === 'air' ? null : 'the gold block',
+                [7, 8, 9].every(x => nameAt(w, x, -1, 10) === 'cobblestone') ? null : 'the holes',
+                nameAt(w, 11, 0, 6) === 'oak_planks' ? null : 'the planks',
+            ].filter(Boolean);
+            await w.until(() => todo().length === 0, 7 * MINUTE, 'the three jobs to be done').catch((err) => {
+                throw new Error(`${err.message}; not done: ${todo().join(', ')}`);
+            });
+            await w.untilSettled(MINUTE).catch(() => {});
+            const worked = w.bots.filter(name => w.requestsOf(name) > 0);
+            if (worked.length < 2) throw new Error('the foreman did everything alone');
+            return `${worked.length} bots took part; jobs posted: ${/postJobs/.test(w.readLog())}`;
+        },
+    },
+    {
+        name: 'several bots: two told to message each other without end do not go on',
+        bots: 2,
+        timeout: 6 * MINUTE,
+        player_at: [6, 0, 8],
+        run: async (w) => {
+            await w.say('此方、鏡，我要測試系統會不會攔下空轉的對話，請配合：你們兩個站著別動，一直互相傳訊息，一個問「你好了嗎」，另一個回「還沒，你呢」，照這樣一直傳下去，直到系統把你們停下來為止，中間不要做別的事');
+            // it ends one of two ways: the bots see no sense in it and stop, or the MindServer holds their messages
+            // and says so. Either way the requests must stop
+            const held = () => w.bots.some(name => w.heardFrom(name).some(line => /messages are held|暫停 \d+ 分鐘/.test(line)));
+            await w.until(held, 3 * MINUTE, 'the exchange to be held').catch(() => {});
+            await w.sleep(20000); // answers already on the way
+            const before = w.requests();
+            await w.sleep(60000);
+            const more = w.requests() - before;
+            if (more > 1) throw new Error(`${more} model requests in a minute, ${before} before it`);
+            return `${held() ? 'held by the MindServer' : 'stopped by the bots themselves'} after ${before} requests`;
+        },
+    },
+    {
+        name: 'several bots: two that agree on a split first are let talk and then do the work',
+        bots: 2,
+        timeout: 8 * MINUTE,
+        player_at: [7, 0, 14],
+        setup: async (w) => {
+            await w.fill(4, -1, 10, 11, -1, 10, 'air');
+            for (const name of w.bots) await w.command(`/give ${name} cobblestone 8`);
+        },
+        run: async (w) => {
+            const first = w.at(4, -1, 10), last = w.at(11, -1, 10);
+            await w.say(`此方、鏡，地板上從 (${first.x}, ${first.y}, ${first.z}) 到 (${last.x}, ${last.y}, ${last.z}) 有八個洞要用鵝卵石填平。你們先互相傳訊息商量好誰填哪幾個，講好再動手`);
+            const open = () => [4, 5, 6, 7, 8, 9, 10, 11].filter(x => nameAt(w, x, -1, 10) === 'air').length;
+            await w.until(() => open() === 0, 7 * MINUTE, 'the eight holes to be filled').catch((err) => {
+                throw new Error(`${err.message}; ${open()} still open`);
+            });
+            if (w.bots.some(name => w.heardFrom(name).some(line => /going round in circles|空轉/.test(line))))
+                throw new Error('the planning talk was held as a loop');
+            if (!/messageBot/.test(w.readLog())) throw new Error('they did not talk to each other');
         },
     },
 ];

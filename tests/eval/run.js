@@ -25,22 +25,27 @@ const argv = yargs(hideBin(process.argv))
     .option('profile', { type: 'string', demandOption: true, describe: 'The profile whose models and prompts are evaluated' })
     .option('out', { type: 'string', default: './results/eval', describe: 'Where transcripts and the report go' })
     .option('patch', { type: 'string', describe: 'JSON merged into the profile, to compare a setting: \'{"goal_model":{"model":"claude-code/sonnet","params":{"effort":"high"}}}\'' })
+    .option('profiles', { type: 'string', describe: 'A folder of further profiles, for scenarios with several bots: Kagami_ac.json, Tsukasa_ac.json' })
     .option('mindserver', { type: 'number', default: 8097 })
     .parse();
 
 const AGENT = 'eval_bot';
+// the bots beside it in a scenario with several, in the order they are added, and the profile each plays
+const OTHERS = [{ name: 'eval_kagami', file: 'Kagami_ac.json' }, { name: 'eval_tsukasa', file: 'Tsukasa_ac.json' }];
 const PLAYER = 'eval_player';
 const HOME = [2, 0, 2];
 const selected = scenarios.filter(scenario => !argv.filter || scenario.name.toLowerCase().includes(argv.filter.toLowerCase()));
 const out_dir = path.join(argv.out, new Date().toISOString().replace(/[:.]/g, '-'));
 mkdirSync(out_dir, { recursive: true });
 
-const usage_path = `./bots/${AGENT}/usage.jsonl`;
-const readUsage = () => existsSync(usage_path)
-    ? readFileSync(usage_path, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
-    : [];
+/** The usage log of every bot together, each row with the bot it is of. */
+const readUsage = () => [AGENT, ...OTHERS.map(other => other.name)].flatMap(name => {
+    const file = `./bots/${name}/usage.jsonl`;
+    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => ({ ...JSON.parse(line), bot: name })) : [];
+// in the order they were made, so that the rows after a count are the rows made after it was taken
+}).sort((a, b) => a.time.localeCompare(b.time));
 function sumUsage(rows) {
-    const sum = { requests: rows.length, input: 0, uncached: 0, written: 0, output: 0, weighed: 0, by_kind: {} };
+    const sum = { requests: rows.length, input: 0, uncached: 0, written: 0, output: 0, weighed: 0, by_kind: {}, by_bot: {} };
     for (const row of rows) {
         const written = row.cache_written ?? 0;
         sum.input += row.input;
@@ -51,25 +56,36 @@ function sumUsage(rows) {
         // output five times. The measure to compare runs by
         sum.weighed += Math.round(0.1 * row.cached + 2 * written + (row.input - row.cached - written) + 5 * row.output);
         sum.by_kind[row.kind] = (sum.by_kind[row.kind] ?? 0) + 1;
+        if (row.bot) sum.by_bot[row.bot] = (sum.by_bot[row.bot] ?? 0) + 1;
     }
     return sum;
 }
 
 /** What a scenario works with: the test world's helpers, and a player that speaks, looks and listens. */
-function makeEvalContext(world, session, transcript) {
+function makeEvalContext(world, session, transcript, names = [AGENT]) {
     const { bot } = world;
     const began = Date.now();
     const note = (who, text) => transcript.push({ at: ((Date.now() - began) / 1000).toFixed(1), who, text });
     const heard = [];
+    const heard_from = Object.fromEntries(names.map(name => [name, []]));
     const onChat = (username, message) => {
-        if (username !== AGENT) return;
-        heard.push(message);
-        note(AGENT, message);
+        if (!names.includes(username)) return;
+        if (username === AGENT) heard.push(message);
+        heard_from[username].push(message);
+        note(username, message);
     };
     bot.on('chat', onChat);
+    const agents = { [AGENT]: session.agent, ...session.others };
+    const usage_from = readUsage().length;
     return {
         ...world,
         agent_name: AGENT,
+        /** With several bots: their names in the order they were added, what each said, and what each has spent. */
+        bots: names,
+        heardFrom: (name) => heard_from[name],
+        requestsOf: (name) => readUsage().slice(usage_from).filter(row => row.bot === name).length,
+        requests: () => readUsage().length - usage_from,
+        inventoryOf: (name) => agents[name].inventory,
         heard,
         note,
         dispose: () => bot.removeListener('chat', onChat),
@@ -93,8 +109,9 @@ function makeEvalContext(world, session, transcript) {
         untilSettled: async (timeout, quiet_ms = 8000) => {
             let quiet_since = null;
             await waitFor(() => {
-                const state = session.agent.state;
-                const idle = state?.action?.isIdle && !/Awaiting Claude Code response[^\n]*\n?$/.test(session.readLog().slice(-200));
+                // every bot idle, and none of them waiting for its model: the log is all of theirs together
+                const idle = Object.values(agents).every(agent => agent.state?.action?.isIdle)
+                    && !/Awaiting Claude Code response[^\n]*\n?$/.test(session.readLog().slice(-200));
                 if (!idle) quiet_since = null;
                 else quiet_since ??= Date.now();
                 return quiet_since && Date.now() - quiet_since >= quiet_ms;
@@ -127,14 +144,23 @@ async function main() {
                 // brings a conversation that is said to have gone before it
                 const history = scenario.history?.(world);
                 mkdirSync(`./bots/${AGENT}`, { recursive: true });
-                // everything the agent keeps is cleared but the usage log: facts and the archive too, which are read
+                // the bots beside it, for a scenario with several
+                const others = OTHERS.slice(0, (scenario.bots ?? 1) - 1).map(other => {
+                    if (!argv.profiles) throw new Error('A scenario with several bots needs --profiles.');
+                    return { name: other.name, profile: { ...JSON.parse(readFileSync(path.join(argv.profiles, other.file), 'utf8')), ...(argv.patch ? JSON.parse(argv.patch) : {}) } };
+                });
+                const names = [AGENT, ...others.map(other => other.name)];
+                // everything the agents keep is cleared but the usage log: facts and the archive too, which are read
                 // whether or not the memory is, and would carry one scenario's errands into the next
-                for (const entry of readdirSync(`./bots/${AGENT}`)) {
-                    if (entry !== 'usage.jsonl') rmSync(`./bots/${AGENT}/${entry}`, { recursive: true, force: true });
+                for (const name of names) {
+                    mkdirSync(`./bots/${name}`, { recursive: true });
+                    for (const entry of readdirSync(`./bots/${name}`)) {
+                        if (entry !== 'usage.jsonl') rmSync(`./bots/${name}/${entry}`, { recursive: true, force: true });
+                    }
                 }
                 if (history) writeFileSync(`./bots/${AGENT}/memory.json`, JSON.stringify({ memory: '', turns: history, self_prompting_state: 0, self_prompt: '' }));
                 const session = await startAgent({
-                    name: AGENT, profile, port: argv.mindserver, host: argv.host, mc_port: argv.port,
+                    name: AGENT, profile, others, port: argv.mindserver, host: argv.host, mc_port: argv.port,
                     settings: {
                         auth: 'offline', load_memory: !!history, chat_ingame: true, only_chat_with: [], narrate_behavior: false,
                         base_profile: 'assistant', code_timeout_mins: 5, protect_builds: true, language: 'en', // 'en' translates nothing, as on the live bot
@@ -144,18 +170,22 @@ async function main() {
                         talk_while_working: true, verify_work: true, saved_skills: { enabled: true, max: 30 },
                         relevant_docs_count: -1, pause_when_alone_secs: 0, proactive: { preset: 'off' },
                         blocked_actions: ['!stats', '!inventory'], num_examples: 2, work_model_plans: true,
+                        bot_talk: 'public', agent_start_gap_secs: 2,
                         ...(scenario.settings ?? {}),
                     },
                 });
                 const transcript = [];
-                const context = makeEvalContext(world, session, transcript);
+                const context = makeEvalContext(world, session, transcript, names);
                 const usage_before = readUsage().length;
                 const started = Date.now();
                 let error = null, notes = '';
                 try {
-                    await world.command(`/gamemode ${scenario.gamemode ?? 'survival'} ${AGENT}`);
-                    await world.command(`/clear ${AGENT}`);
-                    await world.teleport(...HOME, AGENT);
+                    for (const [i, name] of names.entries()) {
+                        await world.command(`/gamemode ${scenario.gamemode ?? 'survival'} ${name}`);
+                        await world.command(`/clear ${name}`);
+                        // side by side, two blocks apart
+                        await world.teleport(HOME[0], HOME[1], HOME[2] + 2 * i, name);
+                    }
                     await sleep(1500);
                     await scenario.setup?.(context);
                     let timer;
@@ -170,7 +200,12 @@ async function main() {
                 const usage = sumUsage(readUsage().slice(usage_before));
                 const log = session.readLog();
                 await session.stop().catch(() => {});
-                await world.command(`/kick ${AGENT}`).catch(() => {});
+                for (const name of names) {
+                    // the next run builds its platform elsewhere, and a bot that comes back in the air where this
+                    // one stood would begin its scenario with a death to think about
+                    await world.command(`/gamemode creative ${name}`).catch(() => {});
+                    await world.command(`/kick ${name}`).catch(() => {});
+                }
 
                 const seconds = Math.round((Date.now() - started) / 1000);
                 const result = { scenario: label, passed: !error, error: error?.message ?? null, notes, seconds, usage };

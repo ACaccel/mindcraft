@@ -195,7 +195,8 @@ case "$cmd" in
     cp ../bots/*.js ../results/eval-bots/ # the code templates the agent reads from its bots folder
     token="$(grep '^CLAUDE_CODE_OAUTH_TOKEN=' .env | cut -d= -f2-)"
     shift
-    # the profile of the first listed bot, made as at the bot's start
+    # the profile of the first listed bot, made as at the bot's start; every bot that has a file gets one, listed or
+    # not, for the scenarios with several bots
     first="$(listed_bots | head -n 1)"
     # --init and xvfb as in compose.yml: a scenario that turns vision on draws with OpenGL
     CLAUDE_CODE_OAUTH_TOKEN="$token" docker run --rm --init --network mindcraft-eval \
@@ -206,9 +207,10 @@ case "$cmd" in
       -v "$PWD/make_profiles.mjs:/app/deploy/make_profiles.mjs:ro" \
       -v "$PWD/bots:/app/deploy/bots:ro" -v "$PWD/bots.txt:/app/deploy/bots.txt:ro" \
       -v "$PWD/../results/eval:/app/results/eval" -v "$PWD/../results/eval-bots:/app/bots" \
-      mindcraft-acserver:local sh -c 'node deploy/make_profiles.mjs deploy/bots deploy/bots.txt deploy/profile.json /tmp/profiles &&
+      mindcraft-acserver:local sh -c 'ls deploy/bots | sed "s/\.json\$//" > /tmp/all_bots.txt &&
+        node deploy/make_profiles.mjs deploy/bots /tmp/all_bots.txt deploy/profile.json /tmp/profiles &&
         first="$1" && shift && exec xvfb-run -a node tests/eval/run.js --host mindcraft-eval-server --port 25565 \
-        --profile "/tmp/profiles/$first.json" --out /app/results/eval "$@"' sh "$first" "$@"
+        --profile "/tmp/profiles/$first.json" --profiles /tmp/profiles --out /app/results/eval "$@"' sh "$first" "$@"
     ;;
   usage)
     # the log is written by each bot for every model request that reports its token use
