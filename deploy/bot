@@ -8,16 +8,19 @@ usage() {
   cat <<'USAGE'
 Usage: bot <command>
 
-  build        Build the images (needed once, and after updating Mindcraft)
+  setup        First start, all of it: .env, images, Claude token, proxy config, bot registration, start.
+               Safe to run again; it only does what is still missing
+  build        Build the images (after updating Mindcraft)
   login        Store the Claude token the bot uses for its LLM requests
   up | start   Start the bot and its proxy
   down | stop  Stop both
   restart      Restart the bot, e.g. after editing profile.json
   status       Container state
   logs         Follow the bot log (Ctrl+C to leave)
-  add <Name> [--register-only] [--dry-run]
+  add <Name> [--register-only | --file-only] [--dry-run]
                Make a new bot: password in .env, registration and whitelist on the server, bots/<Name>.json
-               and a line in bots.txt. --register-only skips the last two, for a bot file that is there
+               and a line in bots.txt. --register-only skips the last two, for a bot file that is there;
+               --file-only does only the last two, for a server that asks no password
   account      Open the proxy console to add or select the Minecraft account
   test         Run the unit tests on the working copy, in the built image
   eval [args]  Run the behaviour scenarios against the real models (costs requests);
@@ -45,16 +48,18 @@ add_bot_js() {
 }
 
 add_bot() {
-  local name="" register_only="" dry_run="" arg
+  local name="" register_only="" file_only="" dry_run="" arg
   for arg in "$@"; do
     case "$arg" in
       --register-only) register_only=1 ;;
+      --file-only) file_only=1 ;;
       --dry-run) dry_run=1 ;;
       -*) die "Unknown option $arg" ;;
       *) [[ -z "$name" ]] || die "Give one name."; name="$arg" ;;
     esac
   done
   [[ "$name" =~ ^[A-Za-z0-9_]{3,16}$ ]] || die "A Minecraft name is 3 to 16 of A-Z, a-z, 0-9 and _."
+  [[ -z "$register_only" || -z "$file_only" ]] || die "--register-only and --file-only exclude each other."
   if [[ -z "$register_only" ]]; then
     # the server does not tell names apart by case
     ! ls bots 2>/dev/null | grep -qix "$name.json" || die "bots/$name.json exists; see --register-only."
@@ -66,6 +71,16 @@ add_bot() {
   whitelist="$(env_value MC_WHITELIST_FILE)"
   local whitelist_help="Set MC_WHITELIST_FILE in deploy/.env to the server's whitelist.json, e.g. MC_WHITELIST_FILE=/path/to/server/data/whitelist.json"
   password="$(env_value "$key")"
+
+  if [[ -n "$file_only" ]]; then
+    if [[ -n "$dry_run" ]]; then
+      echo "Dry run, nothing is changed."
+      echo "- write bots/$name.json and add $name to bots.txt"
+    else
+      write_bot_file "$name"
+    fi
+    return
+  fi
 
   if [[ -n "$dry_run" ]]; then
     uuid="$(add_bot_js uuid "$name")"
@@ -107,7 +122,11 @@ add_bot() {
     echo "Registered. List $name in bots.txt and run ./bot restart to bring it online."
     return
   fi
-  local template
+  write_bot_file "$name"
+}
+
+write_bot_file() {
+  local name="$1" template
   template="$(add_bot_js template "$name")"
   printf '%s\n' "$template" > "bots/$name.json"
   if ! listed_bots | grep -qix "$name"; then
@@ -117,23 +136,97 @@ add_bot() {
   echo "Now edit the persona in bots/$name.json, then run ./bot restart."
 }
 
+build_images() {
+  docker build -t mindcraft-base:local ..
+  # compose.yml refuses to be read without a token, which a build before the login does not have or need
+  CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-unset-at-build}" docker compose build
+}
+
+login() {
+  echo "Run 'claude setup-token' in another terminal, then paste the token here."
+  local token
+  read -rsp "Token: " token; echo
+  [[ -n "$token" ]] || die "No token given."
+  # keep the other entries of .env, such as the bots' server passwords
+  (umask 077; touch .env
+   { grep -v '^CLAUDE_CODE_OAUTH_TOKEN=' .env || true
+     printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$token"; } > .env.new
+   mv .env.new .env)
+  echo "Saved to .env"
+}
+
+# ViaProxy writes its config at its first start. Two settings of it must differ from the defaults: the bot has
+# no Minecraft account for the proxy to verify, and the server is the one named in .env.
+configure_proxy() {
+  local config=viaproxy/viaproxy.yml address
+  address="$(env_value MC_SERVER_ADDRESS)"; address="${address:-host.docker.internal:25565}"
+  [[ "$address" =~ ^[A-Za-z0-9._-]+:[0-9]+$ ]] || die "MC_SERVER_ADDRESS must be host:port, got $address"
+  if [[ ! -f "$config" ]]; then
+    # made here, by the host user: a folder Docker makes belongs to root and the proxy could not write to it
+    mkdir -p viaproxy
+    echo "Starting the proxy once to have it write its config..."
+    docker compose up -d viaproxy >/dev/null
+    local tries=0
+    until grep -q '^config-version:' "$config" 2>/dev/null; do
+      tries=$((tries + 1))
+      [[ $tries -lt 60 ]] || die "The proxy wrote no $config; see: docker compose logs viaproxy"
+      sleep 2
+    done
+    docker compose stop viaproxy >/dev/null
+  fi
+  grep -q '^  online-mode:' "$config" && grep -q '^  address:' "$config" ||
+    die "$config has no online-mode or address line; set frontend.online-mode false and backend.address by hand."
+  sed -i -e 's|^  online-mode:.*|  online-mode: false|' -e "s|^  address:.*|  address: $address|" "$config"
+  echo "Proxy: bots reach the server at $address"
+}
+
+setup() {
+  command -v docker >/dev/null || die "Docker is needed: https://docs.docker.com/engine/install/"
+  docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is needed."
+  docker info >/dev/null 2>&1 || die "Docker does not answer; is it running, and may this user use it?"
+  [[ "$(id -u)" == 1000 ]] ||
+    echo "Note: the containers write as user 1000 and you are $(id -u); bots/ and viaproxy/ must be writable for 1000." >&2
+
+  if [[ ! -f .env ]]; then
+    (umask 077; cp .env.example .env)
+    echo "Made .env from .env.example"
+  fi
+  build_images
+  [[ -n "$(env_value CLAUDE_CODE_OAUTH_TOKEN)" ]] || login
+  configure_proxy
+
+  local name whitelist
+  whitelist="$(env_value MC_WHITELIST_FILE)"
+  if [[ -n "$whitelist" ]]; then
+    while read -r name; do
+      [[ -z "$(env_value "MC_PASSWORD_$name")" ]] || continue
+      # A whitelisted name was registered before, by hand or from another checkout. Registering it again would
+      # be refused by the server and leave a password in .env that does not work.
+      if grep -qiE "\"name\"[[:space:]]*:[[:space:]]*\"$name\"" "$whitelist" 2>/dev/null; then
+        echo "$name is whitelisted but has no MC_PASSWORD_$name: taken as registered, it sends MC_JOIN_COMMAND."
+      else
+        add_bot "$name" --register-only
+      fi
+    done < <(listed_bots)
+  else
+    echo "MC_WHITELIST_FILE is not set: the bots join without a password of their own."
+  fi
+
+  docker compose up -d
+  echo "Started: $(listed_bots | tr '\n' ' ')- ./bot logs follows them."
+}
+
 cmd="${1:-}"
 
 case "$cmd" in
+  setup)
+    setup
+    ;;
   build)
-    docker build -t mindcraft-base:local ..
-    docker compose build
+    build_images
     ;;
   login)
-    echo "Run 'claude setup-token' in another terminal, then paste the token here."
-    read -rsp "Token: " token; echo
-    [[ -n "$token" ]] || { echo "No token given." >&2; exit 1; }
-    # keep the other entries of .env, such as the bot's server password
-    (umask 077; touch .env
-     { grep -v '^CLAUDE_CODE_OAUTH_TOKEN=' .env || true
-       printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$token"; } > .env.new
-     mv .env.new .env)
-    echo "Saved to .env"
+    login
     ;;
   up|start)
     docker compose up -d

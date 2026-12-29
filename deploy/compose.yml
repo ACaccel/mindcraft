@@ -26,7 +26,7 @@ services:
       - path: .env
         required: false
     environment:
-      TZ: "Asia/Taipei"
+      TZ: "${TZ:-Asia/Taipei}"
       # Long-lived token from `claude setup-token`; bills the Claude plan.
       CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN:?run ./bot login first}"
       # Sent to the server right after joining by a bot without a

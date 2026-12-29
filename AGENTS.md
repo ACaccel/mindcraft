@@ -82,6 +82,7 @@ count for the files you touched before and after.
 ## More
 
 - `docs/architecture.md`: components, data flow and key decisions.
-- `deploy/README.md`: how the live bot is run and how it joins the server.
+- `deploy/README.md`: how the bots are set up and run and how they join the server (`deploy/bot setup`).
+- `deploy/REFERENCE.md`: what each bot feature does and which setting controls it; update it with a feature.
 - `tests/README.md`: the three kinds of tests.
 - `tests/challenges/AGENTS.md`: rules for work on the challenge suite.
