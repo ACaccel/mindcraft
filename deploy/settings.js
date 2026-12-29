@@ -84,6 +84,9 @@ const settings = {
     // say in the game chat when the model requests of all bots together in the last hour reach one of these numbers.
     // Nothing is limited. [] is off
     "usage_notice": { "per_hour": [150, 300, 500], "text": "過去一小時 $TOTAL 次模型請求：$BY_BOT" },
+    "bot_talk": "public", // "public": what bots tell each other is also said in the game chat. "private": it is not
+    // bots that message each other without anything coming of it: see settings.js
+    "bot_exchange": { "idle_messages": 6, "repeats": 3, "quiet_secs": 300, "notice": "$A 和 $B 的對話在空轉，暫停 $MINUTES 分鐘。" },
 
     "log_all_prompts": false, // log ALL prompts to file
 };

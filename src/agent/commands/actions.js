@@ -2,6 +2,7 @@ import * as skills from '../library/skills.js';
 import settings from '../settings.js';
 import { serverProxy } from '../mindserver_proxy.js';
 import { builtAreas } from '../library/built.js';
+import { humansOnline } from '../alone.js';
 import { claimsOf, overlaps, boxText } from '../../mindcraft/board.js';
 import { resolveTarget, findTarget, CHEST, FURNACE, BED, ATTACKED, VILLAGER, USED_ON, DESTINATION, LOOKED_AT, FOLLOWED } from './target.js';
 
@@ -27,6 +28,8 @@ function runAsAction (actionFn, resume = false, timeout = -1) {
         const code_return = await agent.actions.runAction(`action:${actionLabel}`, actionFnWithAgent, { timeout, resume });
         if (agent.current_command?.name === actionLabel) agent.current_command = null;
         agent.reportBoard?.();
+        // an action that did its work is what tells talk between bots that leads somewhere from talk that does not
+        if (code_return.success && code_return.result !== false && !code_return.interrupted) serverProxy.reportProgress();
         if (shared && typeof code_return.message === 'string') code_return.message += `\n${shared}`;
         noteAttempt(agent, actionLabel, args, code_return);
         // for a response with several commands, which goes on to the next only after one that worked. A skill
@@ -560,9 +563,20 @@ export const actionsList = [
                 const bots = serverProxy.getInGameAgents().filter(b => b !== agent.name);
                 return `${target} is not a bot. ` + (bots.length ? `Bots in the game: ${bots.join(', ')}.` : 'There are no other bots in the game.');
             }
+            // bots talking among themselves with nobody there to see it only cost requests
+            if (humansOnline(agent).length === 0)
+                return 'Message not sent: no player is online, and bots do not message each other then. Carry on with your own work.';
             const res = await serverProxy.sendBotMessage(target, message, interrupt);
             if (res.error) return `Message not sent: ${res.error}`;
             if (res.recipients.length === 0) return 'Message not sent: there are no other bots in the game.';
+            // players see what bots tell each other, unless that is turned off
+            if (settings.bot_talk !== 'private') agent.openChat(`@${target === '*' ? 'all' : target} ${message}`);
+            const held = res.recipients.filter(recipient => recipient.held);
+            if (held.length > 0) {
+                return `Message kept for their next prompt, it wakes nobody: you and ${held.map(recipient => recipient.name).join(', ')} have been messaging back and forth without anything coming of it, `
+                    + `and for ${Math.ceil(Math.max(...held.map(recipient => recipient.held)) / 60)} more minute(s) messages between you are held. Get on with your own work. `
+                    + 'This ends early when a player speaks to either of you or either of you gets something done.';
+            }
             if (res.recipients.length > 1) {
                 // to several bots: one short line for each state they are in, not a sentence for each bot
                 const groups = new Map();

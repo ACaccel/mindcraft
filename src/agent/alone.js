@@ -6,6 +6,13 @@ import { serverProxy } from './mindserver_proxy.js';
 
 const JOIN_GRACE_MS = 10000; // the list of players is not complete right after the spawn
 
+/** The players on the server that are people: not this agent and not another bot. */
+export function humansOnline(agent) {
+    const bot = agent.bot;
+    return Object.keys(bot?.players ?? {})
+        .filter(name => name !== bot.username && name !== agent.name && !serverProxy.isOtherAgent(name));
+}
+
 export class AloneWatch {
     constructor(agent, now = () => Date.now()) {
         this.agent = agent;
@@ -17,9 +24,7 @@ export class AloneWatch {
     }
 
     humans() {
-        const bot = this.agent.bot;
-        return Object.keys(bot.players ?? {})
-            .filter(name => name !== bot.username && name !== this.agent.name && !serverProxy.isOtherAgent(name));
+        return humansOnline(this.agent);
     }
 
     /** Whether a goal waits for a player. Kept with the intent where there is one, so that it outlives a restart. */

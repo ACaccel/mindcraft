@@ -81,6 +81,25 @@ class MindServerProxy {
             this.agent?.openChat(text).catch(error => console.error('Error saying a MindServer message:', error));
         });
 
+        // a run of messages with another bot that may be going nowhere, for this agent's model to read
+        this.socket.on('judge-exchange', async (exchange, callback) => {
+            try {
+                callback?.(await this.agent.prompter.promptExchangeJudge(exchange.transcript, exchange.settled));
+            } catch (error) {
+                console.error('Error judging an exchange:', error);
+                callback?.('TALK');
+            }
+        });
+
+        // the messages between this agent and another bot are held for a while, or no longer are (seconds 0)
+        this.socket.on('exchange-held', (held) => {
+            try {
+                this.agent.noteExchangeHeld(held.with, held.seconds);
+            } catch (error) {
+                console.error('Error noting a held exchange:', error);
+            }
+        });
+
         this.socket.on('get-status', (callback) => {
             callback?.(this.agent?.getStatus?.() ?? { status: 'no answer' });
         });
@@ -183,6 +202,17 @@ class MindServerProxy {
                 resolve(err ? { error: 'The MindServer did not answer.' } : res);
             });
         });
+    }
+
+    /**
+     * Tells the MindServer that this agent did something in the world or was spoken to by a player. A few seconds
+     * apart at most: it is told on every block placed.
+     */
+    reportProgress() {
+        const now = Date.now();
+        if (!this.socket || now - (this.progress_at ?? 0) < 3000) return;
+        this.progress_at = now;
+        this.socket.emit('progress');
     }
 
     /** Tells the MindServer what this agent is doing, for the board the other bots see. */

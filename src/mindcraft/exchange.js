@@ -1,0 +1,106 @@
+// Notices bots that message each other without getting anywhere, and holds their messages for a while. There is
+// no limit on how much bots may say: a long exchange is fine as long as something comes of it. What is watched is
+// the run of messages between two bots since either of them last did something in the world or was spoken to by a
+// player. A long run, or one that repeats itself, is only a suspicion: a model reads it and says whether it is
+// two bots settling how to do a job or two bots going round in circles.
+
+import { nearlySame } from '../utils/text.js';
+
+const DEFAULTS = { idle_messages: 6, repeats: 3, quiet_secs: 300 };
+const MAX_RUN = 30;
+
+const pairKey = (a, b) => [a, b].sort().join('|');
+
+export class ExchangeGuard {
+    /** @param {{idle_messages?: number, repeats?: number, quiet_secs?: number}} options - 0 idle_messages turns it off. */
+    constructor(options = {}, now = () => Date.now()) {
+        this.options = { ...DEFAULTS, ...options };
+        this.now = now;
+        this.pairs = new Map(); // "a|b" -> {run: [{from, text}], quiet_until, judging, settled}
+    }
+
+    _pair(a, b) {
+        const key = pairKey(a, b);
+        if (!this.pairs.has(key)) this.pairs.set(key, { run: [], quiet_until: 0, judging: false, settled: '' });
+        return this.pairs.get(key);
+    }
+
+    /** Whether the messages between two bots are held now, and for how many more seconds. */
+    quiet(a, b) {
+        const left = (this.pairs.get(pairKey(a, b))?.quiet_until ?? 0) - this.now();
+        return left > 0 ? Math.ceil(left / 1000) : 0;
+    }
+
+    /**
+     * Records a message from one bot to another.
+     * @returns {{quiet: number, judge: {transcript: string, settled: string} | null}} quiet is the seconds the pair's
+     *   messages are still held for, 0 if they are not. judge is set when the run has become suspicious and nobody
+     *   is reading it yet: the caller has a model read the transcript and reports back with verdict().
+     */
+    message(from, to, text) {
+        const pair = this._pair(from, to);
+        const quiet = this.quiet(from, to);
+        if (this.options.idle_messages <= 0) return { quiet: 0, judge: null };
+        if (quiet > 0) return { quiet, judge: null };
+        pair.run.push({ from, text: String(text) });
+        if (pair.run.length > MAX_RUN) pair.run.shift();
+        const same = pair.run.filter(said => nearlySame(said.text, String(text))).length;
+        const suspicious = pair.run.length >= this.options.idle_messages || same >= this.options.repeats;
+        if (!suspicious || pair.judging) return { quiet: 0, judge: null };
+        pair.judging = true;
+        return { quiet: 0, judge: { transcript: pair.run.map(said => `${said.from}: ${said.text}`).join('\n'), settled: pair.settled } };
+    }
+
+    /**
+     * What the model made of a suspicious run.
+     * @param {boolean} loop - true if the bots are getting nowhere.
+     * @param {string} settled - for an exchange that is going somewhere, what has been settled so far: the next
+     *   reading is asked what came after that.
+     * @returns {number} the seconds the pair's messages are held for, 0 if they are not.
+     */
+    verdict(a, b, loop, settled = '') {
+        const pair = this._pair(a, b);
+        pair.judging = false;
+        pair.run = [];
+        if (!loop) {
+            pair.settled = String(settled).slice(0, 300);
+            return 0;
+        }
+        pair.settled = '';
+        pair.quiet_until = this.now() + this.options.quiet_secs * 1000;
+        return this.options.quiet_secs;
+    }
+
+    /**
+     * A bot did something in the world, or a player spoke to it: whatever it was saying to other bots led
+     * somewhere, or has a person in it now. Its runs start anew and its held messages are let through again.
+     * @returns {string[]} the bots whose messages with this one were held and no longer are.
+     */
+    progress(name) {
+        const freed = [];
+        for (const [key, pair] of this.pairs) {
+            const members = key.split('|');
+            if (!members.includes(name)) continue;
+            if (pair.quiet_until > this.now()) freed.push(members.find(member => member !== name));
+            pair.run = [];
+            pair.quiet_until = 0;
+        }
+        return freed;
+    }
+
+    /** A bot that left the game. */
+    remove(name) {
+        for (const key of [...this.pairs.keys()]) if (key.split('|').includes(name)) this.pairs.delete(key);
+    }
+}
+
+/**
+ * Reads the model's answer to the judging prompt: a first word LOOP or TALK, and after TALK what has been settled.
+ * An answer that is neither is taken for TALK: an exchange is not stopped on an answer that could not be read.
+ * @returns {{loop: boolean, settled: string}}
+ */
+export function readVerdict(answer) {
+    const text = String(answer ?? '').trim();
+    if (/^\W*LOOP\b/i.test(text)) return { loop: true, settled: '' };
+    return { loop: false, settled: text.replace(/^\W*TALK\b[\s:：,.-]*/i, '').trim() };
+}

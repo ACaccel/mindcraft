@@ -11,6 +11,7 @@ import * as sessions from './sessions.js';
 import { historyPage, historyLength } from './bot_history.js';
 import { ChatRouter } from './router.js';
 import { Board } from './board.js';
+import { ExchangeGuard, readVerdict } from './exchange.js';
 import { UsageWatch, fillUsageNotice } from './usage_watch.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +45,39 @@ function boardChanged() {
 function tellBot(to, from, message) {
     const agent = agent_connections[to];
     if (agent?.socket && agent.in_game) agent.socket.emit('bot-message', from, message, false, () => {});
+}
+
+// bots that message each other without anything coming of it: see exchange.js
+let exchange_guard = new ExchangeGuard();
+/** Has the bot that sent the message read a suspicious exchange, and holds the two bots' messages if it is a loop. */
+function judgeExchange(from, to, judge) {
+    const sender = agent_connections[from];
+    const done = (answer) => {
+        const { loop, settled } = readVerdict(answer);
+        const seconds = exchange_guard.verdict(from, to, loop, settled);
+        console.log(`Exchange between ${from} and ${to} read as ${loop ? 'a loop' : 'talk'}${settled ? `: ${settled}` : ''}`);
+        if (!seconds) return;
+        for (const [name, other] of [[from, to], [to, from]]) {
+            const agent = agent_connections[name];
+            if (agent?.socket && agent.in_game) agent.socket.emit('exchange-held', { with: other, seconds });
+        }
+        const notice = sender?.settings?.bot_exchange?.notice;
+        if (notice && sender?.socket && sender.in_game) {
+            sender.socket.emit('say', String(notice).replaceAll('$A', () => from).replaceAll('$B', () => to).replaceAll('$MINUTES', () => String(Math.round(seconds / 60))));
+        }
+    };
+    // without an answer the exchange goes on: it is not stopped on a reading that did not happen
+    if (!sender?.socket || !sender.in_game) return done('TALK');
+    sender.socket.timeout(90000).emit('judge-exchange', { with: to, transcript: judge.transcript, settled: judge.settled }, (err, answer) => done(err ? 'TALK' : answer));
+}
+/** A bot did something or was spoken to by a player: the bots whose messages with it were held are told they no longer are. */
+function exchangeProgress(name) {
+    for (const other of exchange_guard.progress(name)) {
+        for (const [a, b] of [[name, other], [other, name]]) {
+            const agent = agent_connections[a];
+            if (agent?.socket && agent.in_game) agent.socket.emit('exchange-held', { with: b, seconds: 0 });
+        }
+    }
 }
 
 // who answers a line of open chat that several bots heard
@@ -461,6 +495,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             if (agent_connections[curAgentName]) {
                 console.log(`Agent ${curAgentName} disconnected`);
                 if (board.remove(curAgentName)) boardChanged();
+                exchange_guard.remove(curAgentName);
                 agent_connections[curAgentName].in_game = false;
                 agent_connections[curAgentName].socket = null;
                 agentsStatusUpdate();
@@ -629,11 +664,15 @@ export function createMindServer(host_public = false, port = 8080, options = {})
                 if (!agent_connections[target]) return callback?.({ error: `There is no bot named ${target}.` });
                 names = [target];
             }
+            exchange_guard.options = { ...exchange_guard.options, ...(agent_connections[from]?.settings?.bot_exchange ?? {}) };
             const recipients = await Promise.all(names.map(name => new Promise(resolve => {
                 const agent = agent_connections[name];
                 if (!agent.socket || !agent.in_game) return resolve({ name, status: 'offline' });
-                agent.socket.timeout(3000).emit('bot-message', from, message, !!interrupt, (err, state) => {
-                    resolve(err ? { name, status: 'no answer' } : { name, ...state });
+                // an exchange that is held wakes nobody: the message waits for the bot's next prompt
+                const watched = exchange_guard.message(from, name, message);
+                if (watched.judge) judgeExchange(from, name, watched.judge);
+                agent.socket.timeout(3000).emit('bot-message', from, message, !!interrupt && !watched.quiet, (err, state) => {
+                    resolve(err ? { name, status: 'no answer' } : { name, ...state, ...(watched.quiet ? { held: watched.quiet } : {}) });
                 });
             })));
             const group = messageGroup(from, target);
@@ -645,6 +684,12 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             });
             console.log(`${from} to ${target}${interrupt ? ' (interrupt)' : ''}: ${message}`);
             callback?.({ recipients });
+        });
+
+        // an agent did something in the world or was spoken to by a player, which is what the watch on bots that
+        // message each other without result goes by
+        socket.on('progress', () => {
+            if (curAgentName) exchangeProgress(curAgentName);
         });
 
         // what an agent is doing, for the board: {goal, step, action, position, claims}
@@ -669,6 +714,7 @@ export function createMindServer(host_public = false, port = 8080, options = {})
             else res = { error: 'Unknown board request.' };
             if (!res.error) {
                 boardChanged();
+                if (request.op !== 'drop') exchangeProgress(name);
                 const task = res.task;
                 if (task && task.by !== name) {
                     const what = request.op === 'take' ? 'has taken' : request.op === 'drop' ? 'has given back' : 'has finished';

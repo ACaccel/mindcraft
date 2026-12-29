@@ -88,6 +88,11 @@ const settings = {
     // say in the game chat when the model requests of all bots together in the last hour reach one of these numbers.
     // Nothing is limited. [] is off. $TOTAL is the number, $BY_BOT the count of each bot
     "usage_notice": { "per_hour": [], "text": "$TOTAL model requests in the last hour: $BY_BOT" },
+    "bot_talk": "public", // "public": what bots tell each other with messageBot is also said in the game chat. "private": it is not
+    // bots that message each other without anything coming of it: after idle_messages messages with no work done
+    // and no player speaking, or the same thing said repeats times, a model reads the exchange, and if it is going
+    // nowhere their messages wake nobody for quiet_secs. idle_messages 0 is off. notice is said in chat, "" for none
+    "bot_exchange": { "idle_messages": 6, "repeats": 3, "quiet_secs": 300, "notice": "$A and $B were going round in circles: their messages are held for $MINUTES minutes." },
 
     "log_all_prompts": false, // log ALL prompts to file
 };

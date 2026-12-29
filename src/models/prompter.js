@@ -367,6 +367,21 @@ export class Prompter {
         return resp;
     }
 
+    /**
+     * Has the chat model read a run of messages between bots and say whether it is going anywhere.
+     * @param {string} transcript - the messages, one "name: text" a line.
+     * @param {string} settled - what an earlier reading of the same exchange found settled, if any.
+     * @returns {Promise<string>} the model's answer, which starts with LOOP or TALK.
+     */
+    async promptExchangeJudge(transcript, settled = '') {
+        await this.checkCooldown();
+        const prompt = String(this.profile.exchange_judge ?? '')
+            .replaceAll('$NAME', () => this.agent.name)
+            .replaceAll('$SETTLED', () => settled || 'nothing yet')
+            .replaceAll('$TRANSCRIPT', () => transcript);
+        return await this._ask(this.chat_model, 'judge', () => this.chat_model.sendRequest([], this.promptFor(this.chat_model, prompt)));
+    }
+
     async promptVision(messages, imageBuffer) {
         await this.checkCooldown();
         let prompt = this.profile.image_analysis;

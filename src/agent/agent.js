@@ -212,6 +212,7 @@ export class Agent {
 
                 console.log(this.name, 'received message from', username, ':', message);
                 this.spoken_to_at[username] = Date.now();
+                serverProxy.reportProgress();
 
                 let translation = await handleEnglishTranslation(message);
                 this.gatherMessage(username, translation);
@@ -937,6 +938,17 @@ export class Agent {
                 this.startTimer({ seconds, message, at });
         }
         console.log(`Restored ${this.timers.length} timer(s) from memory.`);
+    }
+
+    /**
+     * The program holds the messages between this agent and another bot, or has stopped holding them. The model is
+     * told with its next prompt, and nothing is prompted for it: a prompt is what the hold is there to save.
+     */
+    noteExchangeHeld(other, seconds) {
+        const text = seconds > 0
+            ? `You and ${other} have been messaging back and forth without anything coming of it. For the next ${Math.round(seconds / 60)} minutes messages between the two of you wake nobody. Get on with your own work. This ends early when a player speaks to either of you or either of you gets something done.`
+            : `Messages between you and ${other} are let through again.`;
+        this.bot.modes.behavior_log += text + '\n';
     }
 
     /**
