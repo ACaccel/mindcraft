@@ -3,3 +3,5 @@ node_modules
 bots/*/
 !bots/*
 keys.json
+# secrets of the deployment, which would otherwise be copied into the image
+deploy/.env
