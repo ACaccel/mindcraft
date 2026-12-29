@@ -8,7 +8,7 @@ import os from 'os';
 import process from 'process';
 import path from 'path';
 import { Vec3 } from 'vec3';
-import { Ledger } from '../../src/agent/ledger.js';
+import { Ledger, missingTool, toolNote } from '../../src/agent/ledger.js';
 import { IntentStore } from '../../src/agent/intent.js';
 
 process.chdir(mkdtempSync(path.join(os.tmpdir(), 'mindcraft-ledger-')));
@@ -92,4 +92,45 @@ test('a goal with a condition is not ended without a look, and only sent back on
 
     intent.begin({ goal: 'look around' });
     assert.equal(intent.refuseEnd(), null);
+});
+
+test('a block dug without its tool is noted as such, and a tool of another kind does not count', () => {
+    const log = { material: 'mineable/axe' }, dirt = { material: 'mineable/shovel' }, leaves = { material: 'leaves;mineable/hoe' };
+    assert.equal(missingTool(log, undefined), 'axe');
+    assert.equal(missingTool(log, 'dirt'), 'axe');
+    assert.equal(missingTool(log, 'stone_pickaxe'), 'axe');
+    assert.equal(missingTool(log, 'wooden_axe'), null);
+    assert.equal(missingTool({ material: 'mineable/pickaxe' }, 'iron_pickaxe'), null);
+    assert.equal(missingTool(dirt, 'stone_axe'), 'shovel');
+    assert.equal(missingTool(leaves, undefined), null);
+    assert.equal(missingTool({ material: 'default' }, undefined), null);
+});
+
+test('digging by hand is reported with what the bot could craft, and a few blocks are not worth a word', async () => {
+    const bot = makeBot();
+    bot.heldItem = { name: 'dirt' };
+    const ledger = new Ledger();
+    ledger.attach(bot);
+    const mark = ledger.mark();
+    for (let x = 0; x < 6; x++) await bot.dig({ ...block('oak_log', x, 64, 0), material: 'mineable/axe' });
+    for (let x = 0; x < 3; x++) await bot.dig({ ...block('dirt', x, 63, 0), material: 'mineable/shovel' });
+    const bare = ledger.bareSince(mark);
+    assert.equal(bare.get('axe').get('oak_log'), 6);
+
+    const none = toolNote(bare, {});
+    assert.match(none, /6 oak_log without an axe/);
+    assert.doesNotMatch(none, /dirt/, 'three blocks are not worth saying');
+    assert.doesNotMatch(none, /enough to craft/);
+
+    assert.match(toolNote(bare, { cobblestone: 3, stick: 2 }), /enough to craft a stone_axe \(digs these 4 times as fast\)/);
+    assert.match(toolNote(bare, { cobblestone: 3, oak_log: 1 }), /stone_axe/, 'a log gives the sticks');
+    assert.doesNotMatch(toolNote(bare, { cobblestone: 3 }), /enough to craft/, 'no sticks, nothing to make them of');
+    assert.match(toolNote(bare, { oak_planks: 5 }), /a wooden_axe \(digs these 2 times as fast\)/);
+    assert.match(toolNote(bare, { iron_ingot: 3, cobblestone: 9, stick: 4 }), /iron_axe/);
+
+    // with the tool in hand nothing is said
+    bot.heldItem = { name: 'stone_axe' };
+    const later = ledger.mark();
+    for (let x = 0; x < 6; x++) await bot.dig({ ...block('oak_log', x, 65, 0), material: 'mineable/axe' });
+    assert.equal(toolNote(ledger.bareSince(later), {}), '');
 });

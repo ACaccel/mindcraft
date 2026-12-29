@@ -1,5 +1,7 @@
 import assert from 'assert';
 import settings from './settings.js';
+import { toolNote } from './ledger.js';
+import { getInventoryCounts } from './library/world.js';
 const MAX_OUTPUT_CHARS = 2000;
 
 /**
@@ -202,6 +204,10 @@ export class ActionManager {
             if (settings.verify_work && actionLabel.startsWith('action:') && ledger_mark !== undefined) {
                 const did = this.agent.ledger.since(ledger_mark);
                 if (did) output += `${!output || output.endsWith('\n') ? '' : '\n'}In the world, you ${did}.\n`;
+                // a hand is slower than a tool, and nothing else tells the model that it used one
+                const bare = this.agent.bot.game?.gameMode === 'creative' ? new Map() : this.agent.ledger.bareSince(ledger_mark);
+                const slow = bare.size > 0 ? toolNote(bare, getInventoryCounts(this.agent.bot)) : '';
+                if (slow) output += `${!output || output.endsWith('\n') ? '' : '\n'}${slow}\n`;
             }
 
             // if not interrupted and not generating, emit idle event

@@ -161,3 +161,30 @@ agentTest('a new action does not wait for the model to finish writing code', asy
     assert.equal(asked, 2);
     assert.match(second, /written 2/);
 });
+
+test('an action that digs without the tool for it says so in its result', async () => {
+    const { default: settings } = await import('../../src/agent/settings.js');
+    const { Ledger } = await import('../../src/agent/ledger.js');
+    const agent = makeAgent();
+    const before = settings.verify_work;
+    settings.verify_work = true;
+    try {
+        agent.bot.dig = () => Promise.resolve();
+        agent.bot.heldItem = null;
+        agent.bot.inventory.slots = [null, { name: 'cobblestone', count: 3 }, { name: 'stick', count: 2 }];
+        agent.ledger = new Ledger();
+        agent.ledger.attach(agent.bot);
+        const chop = async () => {
+            for (let y = 64; y < 70; y++) await agent.bot.dig({ name: 'oak_log', material: 'mineable/axe', position: new Vec3(5, y, 5) });
+        };
+        const result = await agent.actions.runAction('action:chop', chop);
+        assert.match(result.message, /broke 6 oak_log/);
+        assert.match(result.message, /You dug 6 oak_log without an axe.*enough to craft a stone_axe/);
+
+        agent.bot.heldItem = { name: 'stone_axe' };
+        const again = await agent.actions.runAction('action:chop', chop);
+        assert.doesNotMatch(again.message, /without an axe/);
+    } finally {
+        settings.verify_work = before;
+    }
+});
