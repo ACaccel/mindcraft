@@ -193,8 +193,13 @@ export class Prompter {
                 (facts.chars > facts.max_chars * 0.9 ? ' That is close to or over the limit: merge entries about the same thing and delete what no longer matters.)' : ')');
             prompt = prompt.replaceAll('$FACT_LIST', list);
         }
-        if (prompt.includes('$FACTS'))
-            prompt = prompt.replaceAll('$FACTS', this.agent.history.facts.render() || '(none yet)');
+        if (prompt.includes('$FACTS')) {
+            const facts = this.agent.history.facts;
+            // what the other bots know of places goes with the agent's own facts
+            const shared = this.agent.history.shared_places?.render(this.agent.name, facts.facts.filter(fact => fact.category === 'place').map(fact => fact.subject)) ?? '';
+            const text = [facts.render(), shared].filter(Boolean).join('\n');
+            prompt = prompt.replaceAll('$FACTS', () => text || '(none yet)');
+        }
         if (prompt.includes('$RECALLED')) {
             const recalled = this.agent.history.recall(messages);
             prompt = prompt.replaceAll('$RECALLED', recalled ? RECALLED_INTRO + recalled + '\n' : '');

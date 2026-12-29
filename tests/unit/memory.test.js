@@ -512,3 +512,37 @@ test('the situation is put in the prompt only when it is turned on', async () =>
         delete settings.situation;
     }
 });
+
+test('the places a bot wrote down are shown to the others, and follow its changes', async () => {
+    const { SharedPlaces } = await import('../../src/agent/memory/shared.js');
+    const os = await import('os');
+    const fs = await import('fs');
+    const file = `${fs.mkdtempSync(os.tmpdir() + '/mindcraft-shared-')}/shared/places.json`;
+    const shared = new SharedPlaces(file);
+    assert.equal(shared.render('bo'), '');
+    const facts = [
+        { category: 'place', subject: 'base', text: 'chests at (1, 64, 2)', updated: 2 },
+        { category: 'place', subject: 'wheat field', text: 'x 0 to 9', updated: 1 },
+        { category: 'player', subject: 'steve', text: 'likes cake', updated: 3 },
+    ];
+    shared.publish('ann', facts);
+    assert.equal(shared.render('ann'), '', 'a bot is not shown its own');
+    assert.equal(shared.render('bo'), '[places the other bots wrote down]\n- base: chests at (1, 64, 2) (from ann)\n- wheat field: x 0 to 9 (from ann)');
+    assert.ok(!shared.render('bo').includes('cake'), 'only places are shared');
+    assert.ok(!shared.render('bo', ['base']).includes('chests'), 'what the bot has a fact about itself is not repeated');
+    // a second bot adds its own, and a fact the first one dropped is gone
+    shared.publish('bo', [{ category: 'place', subject: 'mine', text: 'iron at (5, 20, 5)', updated: 9 }]);
+    shared.publish('ann', facts.slice(0, 1));
+    assert.equal(shared.render('cy'), '[places the other bots wrote down]\n- mine: iron at (5, 20, 5) (from bo)\n- base: chests at (1, 64, 2) (from ann)');
+    // a file that can not be read is left alone
+    fs.writeFileSync(file, '{ broken');
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        shared.publish('ann', facts);
+        assert.equal(shared.render('bo'), '');
+        assert.equal(fs.readFileSync(file, 'utf8'), '{ broken');
+    } finally {
+        console.warn = warn;
+    }
+});

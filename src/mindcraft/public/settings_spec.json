@@ -212,6 +212,11 @@
         "description": "Says in the game chat when the model requests of all bots together in the last hour reach a number. Nothing is limited. {\"per_hour\": the numbers, [] for off, \"text\": what is said, with $TOTAL and $BY_BOT}.",
         "default": { "per_hour": [], "text": "$TOTAL model requests in the last hour: $BY_BOT" }
     },
+    "shared_places": {
+        "type": "boolean",
+        "description": "With several bots, each is shown the facts about places the others wrote down.",
+        "default": false
+    },
     "bot_talk": {
         "type": "string",
         "description": "\"public\": what bots tell each other with messageBot is also said in the game chat. \"private\": it is not.",

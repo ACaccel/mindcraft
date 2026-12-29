@@ -1,6 +1,7 @@
 import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'fs';
 import settings from './settings.js';
 import { FactStore } from './memory/facts.js';
+import { SharedPlaces } from './memory/shared.js';
 import { Archive } from './memory/archive.js';
 import { parseConsolidation } from './memory/consolidate.js';
 
@@ -36,6 +37,9 @@ export class History {
         // lasting facts, changed one at a time, so they do not wear away as the summary is rewritten
         this.facts = new FactStore(`./bots/${this.name}/facts.json`, settings.max_fact_chars ?? 8000);
         this.facts.load();
+        // with several bots, the places each wrote down are there for all of them
+        this.shared_places = settings.shared_places ? new SharedPlaces() : null;
+        this.shareFacts();
 
         // and every turn that ever left the conversation, to look things up in
         this.archive = new Archive(`./bots/${this.name}/histories`);
@@ -52,6 +56,20 @@ export class History {
         this.summary_chunk_size = Math.floor(this.max_messages * percent_to_compact); 
         // chunking reduces expensive calls to promptMemSaving and appendFullHistory
         // and improves the quality of the memory summary
+    }
+
+    /** Saves the facts, and with them what the other bots are shown of this one's places. */
+    saveFacts() {
+        this.facts.save();
+        this.shareFacts();
+    }
+
+    shareFacts() {
+        try {
+            this.shared_places?.publish(this.name, this.facts.facts);
+        } catch (err) {
+            console.warn('Could not share the facts about places:', err.message);
+        }
     }
 
     // a turn is kept with the time it was added, for the records. The model gets its role and content only
@@ -79,7 +97,7 @@ export class History {
         }
         for (const fact of this.facts.trim())
             console.warn(`The facts are over ${this.facts.max_chars} chars. Deleted the one unchanged for longest: [${fact.category}] ${fact.subject}: ${fact.text}`);
-        this.facts.save();
+        this.saveFacts();
 
         // a model that only had facts to add may leave the summary out. The old one still stands
         if (stored.summary.length === 0) return true;

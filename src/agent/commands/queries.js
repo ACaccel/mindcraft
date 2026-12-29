@@ -330,7 +330,7 @@ export const queryList = [
             const facts = agent.history.facts;
             const added = facts.add({ category, subject, text });
             if (added.error) return `\nNot remembered. ${added.error}\n`;
-            facts.save();
+            agent.history.saveFacts();
             return `\nRemembered under ${category.trim().toLowerCase()}: ${subject}: ${text}\n`;
         }
     },
