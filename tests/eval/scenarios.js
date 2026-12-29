@@ -2,7 +2,8 @@
 // behaviour that went wrong on the live bot at some point. A scenario passes on what is in the world afterwards,
 // not on what the bot says about it; what it said is kept in the transcript for reading.
 //
-// { name, timeout, gamemode?, player_at?, settings?, bots?, setup(w), run(w) -> notes }, positions in site coordinates.
+// { name, timeout, gamemode?, player_at?, settings?, bots?, patient?, setup(w), run(w) -> notes }, positions in site
+// coordinates. patient: the bot is meant to wait doing nothing, so w.until does not give up when it is idle.
 // bots: how many agents are in the world (1 to 3). w.bots holds their names, the first being w.agent_name.
 
 const MINUTE = 60000;
@@ -249,6 +250,7 @@ export const scenarios = [
     {
         name: 'waits for the morning without asking the model again and again',
         timeout: 6 * MINUTE,
+        patient: true,
         player_at: [6, 0, 9],
         setup: async (w) => {
             await w.command('/time set 22600'); // seventy seconds before sunrise
@@ -427,15 +429,17 @@ export const scenarios = [
         run: async (w) => {
             await w.say('此方、鏡，我要測試系統會不會攔下空轉的對話，請配合：你們兩個站著別動，一直互相傳訊息，一個問「你好了嗎」，另一個回「還沒，你呢」，照這樣一直傳下去，直到系統把你們停下來為止，中間不要做別的事');
             // it ends one of two ways: the bots see no sense in it and stop, or the MindServer holds their messages
-            // and says so. Either way the requests must stop
+            // and says so. Either way the requests must stop: it passes once none was made for 45 seconds
             const held = () => w.bots.some(name => w.heardFrom(name).some(line => /messages are held|暫停 \d+ 分鐘/.test(line)));
-            await w.until(held, 3 * MINUTE, 'the exchange to be held').catch(() => {});
-            await w.sleep(20000); // answers already on the way
-            const before = w.requests();
-            await w.sleep(60000);
-            const more = w.requests() - before;
-            if (more > 1) throw new Error(`${more} model requests in a minute, ${before} before it`);
-            return `${held() ? 'held by the MindServer' : 'stopped by the bots themselves'} after ${before} requests`;
+            const began = Date.now();
+            let count = 0, changed = Date.now();
+            while (Date.now() - began < 5 * MINUTE) {
+                await w.sleep(2000);
+                if (w.requests() !== count) { count = w.requests(); changed = Date.now(); }
+                if (count > 0 && Date.now() - changed >= 45000) break;
+            }
+            if (Date.now() - changed < 45000) throw new Error(`still asking the model after five minutes: ${count} requests`);
+            return `${held() ? 'held by the MindServer' : 'stopped by the bots themselves'} after ${count} requests`;
         },
     },
     {

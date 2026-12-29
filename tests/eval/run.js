@@ -62,7 +62,10 @@ function sumUsage(rows) {
 }
 
 /** What a scenario works with: the test world's helpers, and a player that speaks, looks and listens. */
-function makeEvalContext(world, session, transcript, names = [AGENT]) {
+// how long every bot may do nothing before a wait for something they were to do is given up
+const STALLED_MS = 40000;
+
+function makeEvalContext(world, session, transcript, names = [AGENT], patient = false) {
     const { bot } = world;
     const began = Date.now();
     const note = (who, text) => transcript.push({ at: ((Date.now() - began) / 1000).toFixed(1), who, text });
@@ -77,6 +80,14 @@ function makeEvalContext(world, session, transcript, names = [AGENT]) {
     bot.on('chat', onChat);
     const agents = { [AGENT]: session.agent, ...session.others };
     const usage_from = readUsage().length;
+    // every bot idle, and none of them waiting for its model. The log is all of theirs together, so its last line
+    // says nothing of the others: requests begun are counted against requests ended
+    const atRest = () => {
+        const log = session.readLog();
+        const count = (pattern) => log.match(pattern)?.length ?? 0;
+        const waiting = count(/^Awaiting Claude Code response/gm) > count(/^(Received\.|Claude Code request failed)/gm);
+        return Object.values(agents).every(agent => agent.state?.action?.isIdle) && !waiting;
+    };
     return {
         ...world,
         agent_name: AGENT,
@@ -109,13 +120,7 @@ function makeEvalContext(world, session, transcript, names = [AGENT]) {
         untilSettled: async (timeout, quiet_ms = 8000) => {
             let quiet_since = null;
             await waitFor(() => {
-                // every bot idle, and none of them waiting for its model. The log is all of theirs together, so
-                // the last line says nothing of the others: requests begun are counted against requests ended
-                const log = session.readLog();
-                const count = (pattern) => log.match(pattern)?.length ?? 0;
-                const waiting = count(/^Awaiting Claude Code response/gm) > count(/^(Received\.|Claude Code request failed)/gm);
-                const idle = Object.values(agents).every(agent => agent.state?.action?.isIdle) && !waiting;
-                if (!idle) quiet_since = null;
+                if (!atRest()) quiet_since = null;
                 else quiet_since ??= Date.now();
                 return quiet_since && Date.now() - quiet_since >= quiet_ms;
             }, timeout, 'the bot to finish what it was doing');
@@ -123,7 +128,30 @@ function makeEvalContext(world, session, transcript, names = [AGENT]) {
         agentInventory: () => session.agent.inventory,
         /** What the agent has written to its log so far. */
         readLog: () => session.readLog(),
-        until: waitFor,
+        /**
+         * Waits for something the bots are to bring about. Bots that have all stopped will not bring it about any
+         * more: the wait ends then, not at the timeout, unless the scenario is one where they are meant to wait
+         * (patient: true).
+         */
+        until: async (check, timeout, description) => {
+            const start = Date.now();
+            let rest_since = null;
+            let polled = 0;
+            while (Date.now() - start < timeout) {
+                const result = check();
+                if (result) return result;
+                // the log is read for it, which is not done every 50 ms
+                if (!patient && Date.now() - polled >= 1000) {
+                    polled = Date.now();
+                    if (!atRest()) rest_since = null;
+                    else rest_since ??= Date.now();
+                    if (rest_since && Date.now() - rest_since >= STALLED_MS)
+                        throw new Error(`Timed out waiting for ${description}: every bot has done nothing for ${STALLED_MS / 1000} s`);
+                }
+                await sleep(50);
+            }
+            throw new Error(`Timed out waiting for ${description}`);
+        },
         sleep,
         Vec3,
     };
@@ -173,12 +201,12 @@ async function main() {
                         talk_while_working: true, verify_work: true, saved_skills: { enabled: true, max: 30 },
                         relevant_docs_count: -1, pause_when_alone_secs: 0, proactive: { preset: 'off' },
                         blocked_actions: ['!stats', '!inventory'], num_examples: 2, work_model_plans: true,
-                        bot_talk: 'public', agent_start_gap_secs: 2,
+                        bot_talk: 'public', agent_start_gap_secs: 2, bot_interrupt_cooldown_secs: 10,
                         ...(scenario.settings ?? {}),
                     },
                 });
                 const transcript = [];
-                const context = makeEvalContext(world, session, transcript, names);
+                const context = makeEvalContext(world, session, transcript, names, !!scenario.patient);
                 const usage_before = readUsage().length;
                 const started = Date.now();
                 let error = null, notes = '';
