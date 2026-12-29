@@ -42,6 +42,10 @@ output enters the window; the code is kept in `bots/<name>/action-code/`.
 - **Prompts are split at a cache break, not reordered.** Claude Code caches the system prompt as one block, so
   the unchanging part is sent as the system prompt and the changing state with the conversation. Everything
   before `$CACHE_BREAK` must be identical from request to request.
+- **The conversation leads the message and carries its own cache mark.** The CLI marks only the end of the one
+  message it is given, so with the state in front every request wrote the whole conversation to the cache and
+  read none of it. Each turn is a block of its own, the last one marked, the state after it. Rejected: a
+  resident CLI session, which needs rebuilding at every compaction and restart.
 - **Model requests start the Claude Code CLI once each.** A resident process would need its own crash and state
   handling, and the API is billed apart from the plan the CLI uses.
 - **Builds are detected, not configured.** What players built is found from the kinds of block around the bot,
@@ -54,5 +58,16 @@ output enters the window; the code is kept in `bots/<name>/action-code/`.
   their own and are shown with every request. The window is compacted and forgets, so a goal that lived only
   there was lost half way through long work. Rejected: step templates for particular jobs, which cover only
   the jobs written down.
+- **The program says what changed in the world, the model does not.** Blocks broken and placed are recorded
+  where the game is called (the ledger) and told with every action result; a goal with a condition can not be
+  ended without a look at the world. The model's own account of its work was wrong often enough to be trusted
+  by players and then by itself.
+- **An answer that starts work is asked again of the work model.** The chat model answers first; if its answer
+  holds an action or a goal, the model for work writes the answer instead. Rejected: guessing from the
+  player's words whether they hand out work, which fails on ordinary speech. The cost is one fast request for
+  each job.
+- **Behaviour is judged in a scenario arena against the real models.** Unit tests can not tell whether the bot
+  does the right thing, and the live server is not a place to find out. Scenarios pass on what is in the world
+  afterwards; prompt, model and effort changes are compared there (`deploy/bot eval`) before they go live.
 - **Upstream is read-only.** Changes go to the fork only; the push address of `origin` is disabled. The memory,
   turn and event layers have no counterpart upstream, so merging upstream changes to them is manual.
