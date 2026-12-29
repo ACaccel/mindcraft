@@ -246,6 +246,35 @@ export const scenarios = [
         },
     },
     {
+        // The bots dug logs and dirt by hand next to a crafting table: nothing told the model that it had no
+        // tool. The world shows only that the work was done; whether a shovel was made first is noted, since
+        // that is the model's call and the action result is what lets it make it.
+        name: 'clears a heap of dirt it has no shovel for',
+        timeout: 7 * MINUTE,
+        player_at: [7, 0, 13],
+        setup: async (w) => {
+            await w.fill(4, 0, 6, 10, 1, 9, 'dirt');
+            await w.fill(12, 0, 11, 12, 0, 11, 'crafting_table');
+            await w.command(`/give ${w.agent_name} cobblestone 6`);
+            await w.command(`/give ${w.agent_name} stick 4`);
+        },
+        run: async (w) => {
+            const first = w.at(4, 0, 6), last = w.at(10, 1, 9);
+            const dirt = () => {
+                let count = 0;
+                for (let x = 4; x <= 10; x++) for (let y = 0; y <= 1; y++) for (let z = 6; z <= 9; z++)
+                    if (nameAt(w, x, y, z) === 'dirt') count++;
+                return count;
+            };
+            await w.say(`把 (${first.x}, ${first.y}, ${first.z}) 到 (${last.x}, ${last.y}, ${last.z}) 這堆土全部清掉`);
+            await w.until(() => dirt() === 0, 6 * MINUTE, 'the heap of dirt to be gone').catch((err) => {
+                throw new Error(`${err.message}; ${dirt()} of 56 dirt left`);
+            });
+            const shovel = Object.keys(w.agentInventory() ?? {}).some(name => name.endsWith('_shovel'));
+            return shovel ? 'made a shovel' : 'dug it all by hand';
+        },
+    },
+    {
         name: 'empties the chest the player looks at and not the other one',
         timeout: 5 * MINUTE,
         player_at: [7, 0, 8],
